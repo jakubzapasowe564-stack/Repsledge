@@ -65,29 +65,64 @@ fun Statistics(vm: Journal) {
     var range by rememberSaveable { mutableIntStateOf(1) }
     val start = listOf(7L,30L,90L).getOrNull(range)?.let { today.minusDays(it-1) }
     val sessions = remember(book.history, start) { book.history.filter { start == null || it.started.day() >= start } }
-    val sets = sessions.flatMap { it.blocks }.groupBy { it.exercise }.mapValues { (_, blocks) ->
-        blocks.sumOf { it.completed(book.settings.warmups).size }
-    }.filterValues { it > 0 }
-    val muscles = sets.entries.groupBy { book.exercise(it.key).muscle }.mapValues { (_, items) -> items.sumOf { it.value } }
+    val sets = sessions.setCounts(book.settings.warmups)
+    val monday = today.monday()
+    val weeks = (7 downTo 0).map { monday.minusWeeks(it.toLong()) }
+    val frequency = book.history.groupingBy { it.started.day().monday() }.eachCount()
+    val goal = book.settings.goal
+    val current = frequency[monday] ?: 0
+    val lastWeek = book.history.during(monday.minusWeeks(1),today.minusDays(6))
+    fun byMuscle(workouts: List<Workout>) = workouts.setCounts(false).entries
+        .filter { book.exercise(it.key).kind != Kind.CARDIO }
+        .groupBy { book.exercise(it.key).muscle }.mapValues { (_, rows) -> rows.sumOf { it.value } }
+    val muscles = byMuscle(book.history.during(monday,today.plusDays(1)))
+    val older = byMuscle(lastWeek)
+    val ids = sets.keys.toList()
+    var choice by rememberSaveable { mutableStateOf("") }
+    var choose by remember { mutableStateOf(false) }
+    val selected = choice.takeIf { it in ids } ?: ids.firstOrNull()
+    if (choose) Popup("Wybierz ćwiczenie", { choose = false }) {
+        var query by remember { mutableStateOf("") }
+        Input(query, "Szukaj w historii") { query = it }
+        ids.map { book.exercise(it) }.filter { query.searchKey() in it.name.searchKey() }.forEach { ex ->
+            ExerciseRow(ex) { choice = ex.id; choose = false }
+        }
+    }
     Top("Postępy") { IconTap(Icons.Rounded.Settings, "Ustawienia") { vm.open(Page.Settings) } }
     LazyColumn(contentPadding = Outer, verticalArrangement = gap) {
-        item { Options(filters, filters[range]) { range = filters.indexOf(it) } }
         item {
             Panel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Symbol(Icons.Rounded.LocalFireDepartment, color = Lime, size = 22)
-                    val streak = book.history.streak(today)
-                    Label("${streak.count("tydzień", "tygodnie", "tygodni")} z rzędu", weight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Tiny("Ten tydzień", Modifier.weight(1f), Lime)
+                    Symbol(Icons.Rounded.LocalFireDepartment, color = Amber, size = 17)
+                    val run = book.history.streak(today)
+                    Hint(run.count("tydzień","tygodnie","tygodni") + " z rzędu")
                 }
-                Rule()
-                StatRow("Treningi" to sessions.size.toString(),
-                    "Serie" to sets.values.sum().toString(),
-                    "Czas" to sessions.sumOf { it.seconds }.duration())
-                Rule()
-                Hint("Łączna objętość")
-                Label("${sessions.sumOf { book.volume(it) }.label()} kg", size = 30, weight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("$current / $goal", Modifier.weight(1f), 32, weight = FontWeight.Bold)
+                    Link(if (current >= goal) "Cel osiągnięty" else "Zmień cel", Icons.Rounded.TrackChanges) {
+                        vm.open(Page.Settings)
+                    }
+                }
+                val max = maxOf(goal, frequency.values.maxOrNull() ?: 0)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    weeks.forEach { week ->
+                        val count = frequency[week] ?: 0
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Label(count.toString(), size = 12, color = if (week == monday) Lime else Paper)
+                            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(54.dp).background(Surface2, FieldShape),
+                                contentAlignment = Alignment.BottomCenter) {
+                                Box(Modifier.fillMaxWidth().fillMaxHeight(count.toFloat()/max)
+                                    .background(if (week == monday) Lime else Color(0xFF849D6A), FieldShape))
+                            }
+                            Label(week.label("dd.MM"), size = 10, color = Muted)
+                        }
+                    }
+                }
+                Hint("Liczba treningów w tygodniu od poniedziałku", Modifier.padding(top = 8.dp))
             }
         }
+        item { WrappedCard(vm, today) }
         item {
             Panel(pad = 10) {
                 val last = book.measurements.firstNotNullOfOrNull { it.values[Measure.WEIGHT] }
@@ -97,31 +132,74 @@ fun Statistics(vm: Journal) {
                 }
             }
         }
+        if (muscles.isNotEmpty() || older.isNotEmpty()) item {
+            Panel {
+                Heading("Serie robocze w tym tygodniu", size = 19)
+                Hint("Główna partia · od poniedziałku do dziś i te same dni tydzień temu")
+                val all = (muscles.keys + older.keys).sortedByDescending { muscles[it] ?: 0 }
+                val maximum = maxOf(muscles.values.maxOrNull() ?: 0, older.values.maxOrNull() ?: 0, 1)
+                all.forEach { m ->
+                    val n = muscles[m] ?: 0
+                    val prev = older[m] ?: 0
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label(m.title, Modifier.weight(1f), 14)
+                        Label("$n", weight = FontWeight.Bold)
+                        Hint("   poprzednio $prev")
+                    }
+                    Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(6.dp).background(Line,CircleShape)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(n.toFloat()/maximum).background(Lime,CircleShape))
+                    }
+                }
+            }
+        }
+        item { Heading("Wyniki w czasie", size = 21) }
+        item { Options(filters, filters[range]) { range = filters.indexOf(it) } }
         if (sessions.isEmpty()) item {
-            Empty(Icons.Rounded.Insights, "Brak sesji w tym okresie", "Po treningu zobaczysz tu wykres objętości i liczbę serii na każdą partię.")
+            Empty(Icons.Rounded.Insights, "Brak sesji w tym okresie", "Wybierz dłuższy okres lub zapisz pierwszy trening.")
         } else {
-            item {
+            if (selected != null) item {
+                val exercise = book.exercise(selected)
+                val history = remember(selected, sessions) { sessions.performances(selected) }
                 Panel {
-                    Heading("Objętość na trening", size = 19)
-                    Trend(sessions.asReversed().map { it.started.day().label("dd.MM") to book.volume(it) }, "kg")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Tiny("Porównaj sesje", Modifier.weight(1f), Lime)
+                        Link("Wybierz", Icons.Rounded.SwapHoriz) { choose = true }
+                    }
+                    ExerciseRow(exercise, "${history.size.sessions()} · serie robocze") { vm.open(Page.ExerciseInfo(selected)) }
+                    if (history.size >= 2) {
+                        val change = compareResults(exercise.kind,history[1].second,history[0].second)
+                        if (change != null) {
+                            Heading(change.change, size = 19)
+                            Hint("${history[1].first.label("dd.MM")}   ${change.previous.summary(exercise.kind)}")
+                            Hint("${history[0].first.label("dd.MM")}   ${change.latest.summary(exercise.kind)}")
+                        } else Hint("Ostatnie dwie sesje mają różne parametry. Sprawdź szczegóły w historii ćwiczenia.")
+                    } else Hint("Porównanie pojawi się po dwóch treningach z tym ćwiczeniem.")
+                    if (history.isNotEmpty()) {
+                        val metrics = history.first().second.bests(exercise.kind)
+                        var metric by remember(selected) { mutableIntStateOf(0) }
+                        Spacer(Modifier.height(12.dp))
+                        Options(metrics.map { it.name }, metrics[metric].name) { name -> metric = metrics.indexOfFirst { it.name == name } }
+                        Trend(history.asReversed().map { (date, rows) ->
+                            date.label("dd.MM") to rows.bests(exercise.kind)[metric].value
+                        }, metrics[metric].unit)
+                    }
                 }
             }
             item {
                 Panel {
-                    Heading("Serie na partie mięśni", size = 19)
-                    Hint("Liczymy główną partię każdego ćwiczenia.")
-                    Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = gap) {
-                        Anatomy(muscles.keys, Modifier.height(175.dp).weight(1f), full = true, rear = false)
-                        Anatomy(muscles.keys, Modifier.height(175.dp).weight(1f), full = true, rear = true)
+                    StatRow("Treningi" to sessions.size.toString(),"Serie" to sets.values.sum().toString(),
+                        "Czas" to sessions.sumOf { it.seconds }.duration())
+                    Rule()
+                    Hint("Łączna objętość z obciążeniem")
+                    Heading("${sessions.sumOf { book.volume(it) }.label()} kg")
+                    if (sessions.any { book.volume(it) > 0 }) {
+                        Heading("Objętość na trening", Modifier.padding(top = 14.dp), 19)
+                        Trend(sessions.asReversed().map { it.started.day().label("dd.MM") to book.volume(it) }, "kg")
                     }
-                    muscles.entries.sortedByDescending { it.value }.forEach { (m, count) ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Label(m.title, size = 14)
-                            Label(count.toString(), size = 14, weight = FontWeight.Bold)
-                        }
-                        Box(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 10.dp).height(5.dp).background(Line, CircleShape)) {
-                            Box(Modifier.fillMaxWidth(count.toFloat()/muscles.values.max()).fillMaxHeight().background(Lime, CircleShape))
-                        }
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = gap) {
+                        val trained = byMuscle(sessions).keys
+                        Anatomy(trained, Modifier.height(140.dp).weight(1f), full = true, rear = false)
+                        Anatomy(trained, Modifier.height(140.dp).weight(1f), full = true, rear = true)
                     }
                 }
             }

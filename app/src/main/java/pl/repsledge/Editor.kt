@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -23,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 fun Editor(vm: Journal) {
@@ -38,6 +40,9 @@ fun Editor(vm: Journal) {
             if (live) vm.livePosition = current else vm.editorPosition = current
         }
     }
+    val scope = rememberCoroutineScope()
+    fun jump(index: Int) { scope.launch { scroll.animateScrollToItem(index + 1) } }
+    var outline by remember { mutableStateOf(false) }
     var finish by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     val title = when (vm.mode) {
@@ -49,6 +54,7 @@ fun Editor(vm: Journal) {
         IconTap(if (live) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.ArrowBack,
             if (live) "Zminimalizuj" else "Wróć", click = vm::back)
         Heading(title, Modifier.weight(1f), 20)
+        if (workout.blocks.isNotEmpty()) IconTap(Icons.AutoMirrored.Rounded.FormatListBulleted, "Lista ćwiczeń") { outline = true }
         Action(if (live) "Zakończ" else "Zapisz", small = true) {
             focus.clearFocus()
             when {
@@ -58,6 +64,19 @@ fun Editor(vm: Journal) {
                 workout.checked == 0 -> vm.toast("Zaznacz przynajmniej jedną ukończoną serię.")
                 else -> finish = true
             }
+        }
+    }
+    if (outline) Popup("Lista ćwiczeń", { outline = false }) {
+        workout.blocks.forEachIndexed { index, block ->
+            ExerciseRow(vm.data.exercise(block.exercise), if (plan) block.sets.size.sets()
+                else "${block.completed().size} / ${block.sets.size} serii") {
+                outline = false
+                jump(index)
+            }
+        }
+        Action("Dodaj ćwiczenia", Modifier.fillMaxWidth(), Icons.Rounded.Add) {
+            outline = false
+            vm.open(Page.Pick())
         }
     }
     if (live) LiveHeader(vm, workout)
@@ -83,7 +102,7 @@ fun Editor(vm: Journal) {
                 else "Dodaj ćwiczenie, uzupełnij wynik i zaznacz wykonaną serię.")
         }
         itemsIndexed(workout.blocks, key = { _, b -> b.key }) { index, block ->
-            BlockCard(vm, workout, index, block)
+            BlockCard(vm, workout, index, block, ::jump)
         }
         item {
             Action("Dodaj ćwiczenia", Modifier.fillMaxWidth(), Icons.Rounded.Add, secondary = workout.blocks.isNotEmpty()) {
@@ -116,6 +135,8 @@ private fun LiveHeader(vm: Journal, w: Workout) {
             StatRow((if (paused) "Pauza" else "Czas") to w.elapsed(now).clock(),
                 "Objętość" to "${vm.data.volume(w).roundToInt()} kg", "Serie" to "${w.checked} / ${w.total}")
         }
+        if (w.total > 0) LinearProgressIndicator(progress = { w.checked.toFloat() / w.total },
+            modifier = Modifier.fillMaxWidth().padding(top = 9.dp), trackColor = Line)
         if (w.restUntil > 0) {
             val left = ((w.restUntil - maxOf(timestamp(), now) + 999) / 1000).toInt().coerceAtLeast(0)
             HorizontalDivider(Modifier.padding(top = 8.dp), color = Line)
@@ -131,7 +152,7 @@ private fun LiveHeader(vm: Journal, w: Workout) {
 }
 
 @Composable
-private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block) {
+private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int) -> Unit) {
     val book = vm.data
     val ex = book.exercise(block.exercise)
     val kind = ex.kind
@@ -161,16 +182,22 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block) {
         val changed = w.toggleSet(i, j, kind, rest, timestamp(), live)
         vm.update(changed)
         if (live && completed) {
+            changed.nextInSuperset(i)?.let(jump)
             val old = book.records(w)
             if (book.records(changed).any { it !in old && it.first == ex }) vm.toast("Nowy rekord!  ·  ${ex.name}")
         }
     }
     Panel(pad = 11) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Anatomy(setOf(ex.muscle), Modifier.size(43.dp))
+            Box(Modifier.clickable { popup = "demo" }.semantics { contentDescription = "Pokaż ćwiczenie" }) {
+                Anatomy(setOf(ex.muscle), Modifier.size(43.dp))
+            }
             Column(Modifier.weight(1f).clickable { vm.open(Page.ExerciseInfo(ex.id)) }.padding(horizontal = 9.dp)) {
                 Label(ex.name, size = 16, weight = FontWeight.Bold)
-                Hint(ex.gear.title)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Hint(ex.gear.title)
+                    if (block.sets.all { it.done }) Symbol(Icons.Rounded.CheckCircle, "Ukończono", Lime, 16)
+                }
             }
             IconTap(Icons.Rounded.MoreHoriz, "Opcje ćwiczenia", size = 39) { popup = "options" }
         }
@@ -178,6 +205,9 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Link(if (rest == 0) "Bez przerwy" else rest.clock(), Icons.Rounded.Timer) { popup = "rest" }
             Spacer(Modifier.weight(1f))
+            if (kind == Kind.LOAD || kind == Kind.REPS || plan) {
+                Link("Serie", Icons.Rounded.Tune, Paper) { popup = "batch" }
+            }
             if (live && (kind == Kind.TIME || kind == Kind.CARDIO) && block.sets.any { !it.done }) {
                 Link("Stoper", Icons.Rounded.PlayArrow) { index = block.sets.indexOfFirst { !it.done }; popup = "timer" }
             }
@@ -236,7 +266,14 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block) {
     }
     fun close() { popup = "" }
     when (popup) {
+        "demo" -> Popup(ex.name, ::close) {
+            Movement(ex)
+            Label(ex.tip.ifBlank { ex.kind.title })
+        }
+        "batch" -> BatchSets(block, kind, ::close) { modify(it); close() }
         "options" -> Popup(ex.name, ::close) {
+            if (ex.id in builtIns) ItemRow(Icons.Rounded.Visibility, "Pokaż ćwiczenie") { popup = "demo" }
+            ItemRow(Icons.Rounded.Tune, "Ustaw serie") { popup = "batch" }
             if (i < w.blocks.lastIndex) ItemRow(Icons.Rounded.Link, if (block.linkNext) "Rozłącz superserię" else "Połącz z następnym ćwiczeniem",
                 "Superseria bez przerwy między ćwiczeniami") { modify(block.copy(linkNext = !block.linkNext)); close() }
             fun move(to: Int) {

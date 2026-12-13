@@ -90,6 +90,7 @@ fun Repsledge(vm: Journal = viewModel()) {
                         Page.Editor -> Editor(vm)
                         Page.Settings -> Preferences(vm)
                         Page.Measurements -> Measurements(vm)
+                        Page.Wrapped -> Wrapped(vm)
                         is Page.Pick -> Library(vm, page)
                         is Page.ExerciseInfo -> ExerciseInfo(vm, book.exercise(page.id))
                         is Page.Plan -> PlanInfo(vm, book.plans.first { it.id == page.id })

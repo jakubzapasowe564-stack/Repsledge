@@ -77,6 +77,7 @@ enum class Tab(val title: String) {
 sealed interface Page {
     data object Settings : Page
     data object Measurements : Page
+    data object Wrapped : Page
     data object Editor : Page
     data class Pick(val replace: Int? = null) : Page
     data class ExerciseInfo(val id: String) : Page
@@ -178,6 +179,6 @@ class Journal(application: Application) : AndroidViewModel(application) {
         val position = ((replace ?: workout.blocks.size) + 1) to 0
         if (mode == Mode.LIVE) livePosition = position else editorPosition = position
         update(workout.copy(blocks = blocks))
-        back()
+        if (navigation.lastOrNull() is Page.Pick) back()
     }
 }

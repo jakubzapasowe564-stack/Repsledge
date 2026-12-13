@@ -81,7 +81,8 @@ fun Preferences(vm: Journal) {
             ItemRow(Icons.Rounded.Restore, "Przywróć z kopii") { load.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
         }
         Hint("Repsledge działa offline. Dane są zapisane lokalnie. Przed odinstalowaniem aplikacji wykonaj kopię i zachowaj ją w bezpiecznym miejscu.")
-        Hint("Repsledge 0.1.0   ·   Android   ·   kg / km")
+        Hint("Repsledge 1.0.0   ·   Android   ·   kg / km")
+        Hint("Zdjęcia ćwiczeń · Free Exercise DB (yuhonas, domena publiczna)")
     }
     when (popup) {
         "goal" -> Popup("Treningi w tygodniu", { popup = "" }) {

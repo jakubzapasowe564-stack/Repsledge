@@ -57,7 +57,7 @@ class FlowTest {
         ui.onNodeWithText("Trening zapisany").assertExists()
         icon("Gotowe")
         tap("Postępy")
-        ui.onAllNodesWithText("580 kg").assertCountEquals(2)
+        ui.onNodeWithText("REPSLEDGE WRAPPED").assertExists()
         capture("progress")
         tap("Historia")
         ui.onNodeWithText("Trening dowolny").assertExists()
@@ -154,6 +154,17 @@ class FlowTest {
         org.junit.Assert.assertEquals(expected, reloaded.state)
     }
 
+    @Test fun exercisePreview() {
+        awaitHome()
+        tap("Ćwiczenia")
+        ui.onNodeWithContentDescription("Szukaj ćwiczenia").performTextInput("bench press")
+        tap("Wyciskanie sztangi leżąc")
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("Wyciskanie sztangi leżąc · 1").fetchSemanticsNodes().isNotEmpty() }
+        icon("Obie pozycje")
+        ui.onNodeWithContentDescription("Wyciskanie sztangi leżąc · 2").assertExists()
+        capture("demo")
+    }
+
     @Test fun analysisWithMultipleWorkouts() {
         awaitHome()
         val today = java.time.LocalDate.now()
@@ -172,8 +183,13 @@ class FlowTest {
             vm.change { it.copy(history = sample.reversed(), measurements = listOf(Measurement(timestamp(), mapOf(Measure.WEIGHT to 78.4)))) }
         }
         tap("Postępy")
-        ui.onNodeWithText("Objętość na trening").assertExists()
         capture("trends")
+        icon("Otwórz Wrapped")
+        tap("Półrocze")
+        tap("Rok")
+        capture("wrapped")
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Objętość na trening"))
         tap("Historia")
         capture("calendar")
         tap("Trening")

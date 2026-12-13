@@ -12,8 +12,34 @@ class ModelTest {
     private fun session(time: Long, vararg sets: Entry) =
         Workout("Push", started = time, blocks = listOf(Block("bench", sets.toList())))
 
+    @Test fun calendarAndResults() {
+        val june = LocalDate.of(2026,6,30)
+        assertEquals(june.withDayOfYear(1), PeriodLength.HALF.beginning(june))
+        assertEquals(june.plusDays(1), PeriodLength.HALF.beginning(june.plusDays(1)))
+        assertEquals(LocalDate.of(2027,1,1), PeriodLength.YEAR.beginning(june.plusYears(1)))
+        assertEquals("+2 powt. przy 72,5 kg", compareResults(Kind.LOAD, listOf(done), listOf(done.copy(reps="10")))?.change)
+        assertNull(compareResults(Kind.LOAD, listOf(done), listOf(Entry("75","7"))))
+    }
+
+    @Test fun firstYearIncludesImprovementsSinceDebut() {
+        val workouts = listOf(session(now + 86400000L, done.copy(weight="80")), session(now,done))
+        val book = Logbook(history=workouts)
+        assertEquals(80.0, book.periodRecords(workouts,now.day()).single().best.value,0.001)
+        assertTrue(book.periodRecords(workouts.takeLast(1),now.day()).isEmpty())
+    }
+
+    @Test fun batchAndSuperset() {
+        val warm = done.copy(type=SetType.WARM, done=false)
+        val block = Block("bench", listOf(warm, done, Entry()), linkNext=true).adjustSeries(3,"80","5")
+        assertEquals(listOf(warm,done) + List(3) { Entry("80","5") }, block.sets)
+        val session = session(now,done).copy(blocks=listOf(block,block.copy(linkNext=false)))
+        assertEquals(1,session.nextInSuperset(0))
+        assertEquals(0,session.nextInSuperset(1))
+    }
+
     @Test fun catalogueAndPlansResolve() {
-        assertEquals(108, builtIns.size)
+        assertEquals(builtIns.keys,photoPacks.keys + diagrams.keys)
+        assertEquals(184, builtIns.size)
         assertTrue(builtIns.values.all { it.tip.isNotEmpty() })
         assertEquals("sciaganie drazka", "Ściąganie drążka".searchKey())
         val book = Logbook().validate()

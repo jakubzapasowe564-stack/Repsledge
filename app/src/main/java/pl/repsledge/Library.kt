@@ -24,6 +24,19 @@ fun Library(vm: Journal, picker: Page.Pick?) {
     var mine by rememberSaveable { mutableStateOf(false) }
     var popup by remember { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var preview by remember { mutableStateOf<Exercise?>(null) }
+    preview?.let { movement ->
+        Popup(movement.name, { preview = null }) {
+            Movement(movement)
+            Hint(movement.tip)
+            Action(if (picker?.replace != null) "Zamień ćwiczenie" else if (movement.id in selected) "Odznacz" else "Wybierz ćwiczenie",
+                Modifier.fillMaxWidth()) {
+                preview = null
+                if (picker?.replace != null) vm.addExercises(listOf(movement.id), picker.replace)
+                else selected = if (movement.id in selected) selected - movement.id else selected + movement.id
+            }
+        }
+    }
     val all = remember(book.custom, book.history) {
         val recent = book.history.flatMap { it.blocks }.map { it.exercise }.distinct().withIndex().associate { it.value to it.index }
         (book.custom + builtIns.values).sortedWith(compareBy({ recent[it.id] ?: Int.MAX_VALUE }, { it.name.searchKey() }))
@@ -61,6 +74,7 @@ fun Library(vm: Journal, picker: Page.Pick?) {
             items(filtered, key = { it.id }) { ex ->
                 val position = selected.indexOf(ex.id)
                 val trailing: (@Composable () -> Unit)? = if (picker == null) null else ({
+                    if (ex.id in builtIns) IconTap(Icons.Rounded.Visibility, "Podgląd ${ex.name}", Muted) { preview = ex }
                     Box(Modifier.size(30.dp).background(if (position < 0) Surface2 else Lime, CircleShape),
                         contentAlignment = Alignment.Center) {
                         if (position < 0) Symbol(Icons.Rounded.Add, color = Muted, size = 18)
@@ -153,7 +167,16 @@ fun ExerciseInfo(vm: Journal, ex: Exercise) {
                         Label(ex.kind.title, size = 13, color = Lime)
                     }
                 }
+                if (ex.id in builtIns) { Rule(); Movement(ex) }
                 if (ex.tip.isNotBlank()) { Rule(); Label(ex.tip, size = 14) }
+                if (vm.draft == null) {
+                    Spacer(Modifier.height(12.dp))
+                    Action(if (book.active == null) "Rozpocznij z ćwiczeniem" else "Dodaj do treningu",
+                        Modifier.fillMaxWidth(), Icons.Rounded.Add) {
+                        if (book.active == null) vm.begin() else vm.live()
+                        vm.addExercises(listOf(ex.id), null)
+                    }
+                }
             }
         }
         if (best.isNotEmpty()) item {
