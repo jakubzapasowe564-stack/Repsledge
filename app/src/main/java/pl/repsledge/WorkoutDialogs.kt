@@ -19,13 +19,45 @@ import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToInt
 
 @Composable
+fun RecentResults(book: Logbook, ex: Exercise, block: Block, before: Long, occurrence: Int,
+                  close: () -> Unit, apply: (Block) -> Unit) {
+    val recent = remember(book.history, ex.id, before, occurrence) {
+        book.history.asSequence().filter { it.started < before }.mapNotNull { session ->
+            session.blocks.filter { it.exercise == ex.id }.getOrNull(occurrence)?.let { session to it }
+        }.take(3).toList()
+    }
+    Popup("Ostatnie wyniki", close) {
+        Label(ex.name, weight = FontWeight.Bold)
+        if (block.sets.any { !it.done }) Hint("Przepiszesz ciężar i wynik tylko do niezaliczonych serii tego samego typu. Oceny RPE zostaną bez zmian.")
+        recent.forEach { (workout, previous) ->
+            val copy = block.withPrevious(previous, fillBlanksOnly = false)
+            Column(Modifier.fillMaxWidth().background(Surface2, FieldShape).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Label(workout.dateText(), size = 14, color = Lime, weight = FontWeight.SemiBold)
+                if (previous.note.isNotEmpty()) Hint(previous.note)
+                previous.sets.forEachIndexed { index, set ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Hint(if (set.type == SetType.NORMAL) "Seria ${index+1}" else set.type.title, Modifier.weight(1f))
+                        Label(set.summary(ex.kind), size = 14, weight = FontWeight.Medium)
+                    }
+                }
+                if (copy != block) Link("Przepisz wyniki", Icons.Rounded.ContentCopy) { apply(copy) }
+            }
+        }
+    }
+}
+
+@Composable
 fun DateLink(millis: Long, zone: ZoneId = ZoneId.systemDefault(), change: (Long) -> Unit) {
     val context = LocalContext.current
     val date = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone)
     Link(date.toLocalDate().label("d MMM yyyy"), Icons.Rounded.CalendarMonth) {
         DatePickerDialog(context, { _, y, m, d ->
             change(date.with(LocalDate.of(y,m+1,d)).atZone(zone).toInstant().toEpochMilli())
-        }, date.year, date.monthValue-1, date.dayOfMonth).apply { datePicker.maxDate = timestamp() }.show()
+        }, date.year, date.monthValue-1, date.dayOfMonth).apply {
+            datePicker.minDate = 1L
+            datePicker.maxDate = timestamp()
+        }.show()
     }
 }
 
@@ -41,11 +73,10 @@ fun FinishPopup(vm: Journal, w: Workout, close: () -> Unit) {
     var plan by remember { mutableStateOf(false) }
     val duration = (mins.toIntOrNull() ?: -1) * 60 + (seconds.toIntOrNull() ?: 0)
     val existing = vm.data.plans.any { it.id == w.planId }
-    val valid = name.isNotBlank() && date <= timestamp() && mins.toIntOrNull() in 0..99999 &&
+    val valid = name.isNotBlank() && date in 1..timestamp() && mins.toIntOrNull() in 0..99999 &&
         seconds.toIntOrNull() in 0..59
     Popup(if (vm.mode == Mode.LIVE) "Zakończ trening" else "Zapisz zmiany", close) {
-        StatRow("Serie" to w.checked.toString(), "Objętość" to "${vm.data.volume(w).roundToInt()} kg",
-            "Ćwiczenia" to w.blocks.count { it.completed().isNotEmpty() }.toString())
+        StatRow(*vm.data.workoutStats(w, rawDuration.clock(), rounded = true))
         if (w.checked < w.total) Label("Pominiemy niezaliczone serie (${w.total - w.checked}).", size = 14, color = Amber)
         Input(name, "Nazwa treningu") { name = it }
         Input(note, "Notatka do treningu", multi = true) { note = it }
@@ -66,6 +97,7 @@ fun FinishPopup(vm: Journal, w: Workout, close: () -> Unit) {
             Hint("s")
         }
         if (date > timestamp()) Hint("Początek treningu nie może przypadać w przyszłości.")
+        if (date <= 0L) Hint("Wybierz późniejszą datę treningu.")
         if (vm.mode == Mode.LIVE) {
             Row(Modifier.clickable { plan = !plan }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(plan, { plan = it })

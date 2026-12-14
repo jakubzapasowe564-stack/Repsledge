@@ -70,6 +70,281 @@ class FlowTest {
         ui.onNodeWithContentDescription("Wynik 1").assertTextContains("8")
     }
 
+    @Test fun scheduleRepeatStartAndCompleteFromHome() {
+        awaitHome()
+        tap("Push")
+        tap("Zaplanuj trening")
+        tap("4 tyg.")
+        tap("Dodaj 4 terminy")
+        icon("Wróć")
+        ui.onNodeWithText("PUSH").assertExists()
+        capture("planned")
+        icon("Plan tygodnia")
+        ui.onNodeWithContentDescription("Zacznij Push").assertExists()
+        capture("week")
+        icon("Następny tydzień")
+        ui.onNodeWithContentDescription("Zacznij Push").assertDoesNotExist()
+        tap("Push")
+        icon("Wróć")
+        ui.onNodeWithContentDescription("Zacznij Push").assertDoesNotExist()
+        tap("Dzisiaj")
+        icon("Wróć")
+        tap("Rozpocznij")
+        ui.onAllNodesWithContentDescription("Obciążenie 1").onFirst().performTextInput("65")
+        ui.onAllNodesWithContentDescription("Zalicz serię 1").onFirst().performClick()
+        tap("Zakończ")
+        tap("Zapisz trening")
+        icon("Gotowe")
+        ui.onNodeWithText("PUSH").assertDoesNotExist()
+        icon("Plan tygodnia")
+        ui.onNodeWithText("Wykonano · 1 seria").assertExists()
+        ui.runOnIdle {
+            val book = androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java].data
+            check(book.pendingAppointments(java.time.LocalDate.now()).size == 3)
+            check(book.history.single().planId == "push")
+        }
+    }
+
+    @Test fun setAndReachPersonalGoalFromTraining() {
+        awaitHome()
+        tap("Postępy")
+        tap("Cele ćwiczeń")
+        tap("Wybierz ćwiczenie")
+        ui.onNodeWithContentDescription("Szukaj ćwiczenia").performTextInput("bench press")
+        tap("Wyciskanie sztangi leżąc")
+        ui.onNodeWithContentDescription("Ciężar (kg)").performTextInput("80")
+        ui.onNodeWithContentDescription("Liczba powtórzeń").performTextInput("8")
+        tap("Zapisz cel")
+        ui.onNodeWithText("80 kg × 8").assertExists()
+        icon("Wróć")
+        tap("Trening")
+        icon("Rozpocznij Push")
+        ui.onNodeWithText("Cel · 80 kg × 8").assertExists()
+        ui.onAllNodesWithContentDescription("Obciążenie 1").onFirst().performTextInput("80")
+        ui.onAllNodesWithContentDescription("Zalicz serię 1").onFirst().performClick()
+        ui.onNodeWithText("Osiągnięty · 80 kg × 8").assertExists()
+        capture("goal_live")
+        tap("Zakończ")
+        tap("Zapisz trening")
+        tap("Cel osiągnięty")
+        ui.onNodeWithText("Pierwsza zaliczona seria").assertExists()
+        capture("goal_finished")
+        icon("Edytuj cel · Wyciskanie sztangi leżąc")
+        ui.onNodeWithContentDescription("Ciężar (kg)").performTextReplacement("82,5")
+        tap("Zapisz cel")
+        ui.onNodeWithText("Brakuje 2,5 kg przy 8 powt.").assertExists()
+    }
+
+    @Test fun favoritesPickerReplacementAndRecentSets() {
+        awaitHome()
+        tap("Ćwiczenia")
+        ui.onNodeWithContentDescription("Szukaj ćwiczenia").performTextInput("bench press")
+        val name = "Wyciskanie sztangi leżąc"
+        icon("Dodaj do ulubionych · $name")
+        icon("Ulubione")
+        tap(name)
+        icon("Wróć")
+        ui.onNodeWithContentDescription("Szukaj ćwiczenia").assertTextContains("bench press")
+        ui.onNodeWithContentDescription("Usuń z ulubionych · $name").assertExists()
+        ui.runOnIdle {
+            val vm = androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java]
+            val older = Workout("Push", started = timestamp()-86400000L, blocks = listOf(Block("bench", listOf(
+                Entry("20", "12", done = true, type = SetType.WARM), Entry("71", "9", done = true),
+                Entry("67", "10", done = true)))))
+            vm.change { it.copy(history = listOf(older)) }
+        }
+        tap("Trening")
+        icon("Rozpocznij Push")
+        ui.onAllNodesWithContentDescription("Obciążenie 1").onFirst().assertTextContains("71")
+        icon("Ostatnie wyniki · $name")
+        tap("Przepisz wyniki")
+        ui.onAllNodesWithContentDescription("Wynik 1").onFirst().assertTextContains("9")
+        ui.onAllNodesWithContentDescription("Zalicz serię 1").onFirst().performClick()
+        ui.onAllNodesWithContentDescription("Opcje ćwiczenia").onFirst().performClick()
+        ui.onNodeWithText("Zamień ćwiczenie").performScrollTo().performClick()
+        tap("Wybierz zamiennik")
+        ui.onNodeWithText(name).assertDoesNotExist()
+        ui.onNodeWithContentDescription("Szukaj ćwiczenia").performTextInput("pec deck")
+        tap(builtIns.getValue("pec").name)
+        ui.runOnIdle {
+            val workout = androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java].data.active!!
+            check(workout.blocks[0].sets.single() == Entry("71","9",done = true))
+            check(workout.blocks[1].exercise == "pec" && workout.blocks[1].sets.size == 2)
+        }
+    }
+
+    @Test fun workoutPosterPreviewAndExport() {
+        awaitHome()
+        val demo = sampleStory()
+        val w = demo.sessions.last().copy(note = "Prywatna uwaga")
+        val dir = File("build/screens").also { it.mkdirs() }
+        val book = demo.book
+        ui.runOnIdle {
+            val vm = androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java]
+            vm.change { book.copy(history = listOf(w)) }
+            vm.open(Page.Session(w.id, true))
+        }
+        tap("Karta treningu")
+        val context = ui.activity
+        ShareStyle.entries.forEach { style ->
+            tap(style.title)
+            ui.waitUntil(10000) {
+                ui.onAllNodesWithContentDescription("Podgląd · ${style.title}", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            capture("share_${style.name}")
+            val data = book.workoutCard(w, true, true)
+            val png = File(dir, "poster_${style.name}.png")
+            // AndroidX FileProvider requires '/' in the canonical path. Robolectric uses
+            // the host's separator. Exercise the document stream on Windows and both paths on Unix.
+            kotlinx.coroutines.runBlocking {
+                val destination = android.net.Uri.fromFile(png)
+                val written = context.writeShareImage(destination) { WorkoutArt(context, data, style).render() }
+                check(written == destination)
+                checkNotNull(context.contentResolver.openInputStream(written)).use { source ->
+                    check(source.readBytes().contentEquals(png.readBytes()))
+                }
+                if (File.separatorChar == '/') {
+                    val uri = context.writeShareImage(null) { WorkoutArt(context, data, style).render() }
+                    check(uri.authority == "${context.packageName}.wrapped")
+                    checkNotNull(context.contentResolver.openInputStream(uri)).use { source ->
+                        check(source.readBytes().contentEquals(png.readBytes()))
+                    }
+                }
+            }
+            val actual = android.graphics.BitmapFactory.decodeFile(png.path)
+            check(actual.width == 1080 && actual.height == 3*style.height)
+            check((actual.getPixel(0,0) == android.graphics.Color.TRANSPARENT) == (style == ShareStyle.STICKER))
+            actual.recycle()
+        }
+        val long = book.workoutCard(w, true, true).copy(
+            title = "Całe ciało · bardzo długa nazwa treningu ".repeat(3),
+            highlights = listOf(SetHighlight("Wiosłowanie na specjalnej maszynie z bardzo długą nazwą ".repeat(2),
+                "122,5 kg × 10", 2)))
+        val poster = WorkoutArt(context, long, ShareStyle.NIGHT).render()
+        File(dir,"poster_long.png").outputStream().use { poster.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        poster.recycle()
+        tap("Tekst")
+        ui.onNodeWithText("Prywatna uwaga", substring = true).assertDoesNotExist()
+        icon("Zamknij")
+        icon("Wróć")
+        ui.onNodeWithText("Trening zapisany").assertExists()
+    }
+
+    @Test fun demoEditsStayInMemoryAndLeavingRestoresRealJournal() {
+        awaitHome()
+        val vm = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java] }
+        val original = Logbook(favorites = setOf("pec"))
+        ui.runOnIdle { vm.change { original } }
+        tap("Wypróbuj na przykładzie")
+        ui.onNodeWithText("DEMO  ·  Dane przykładowe").assertExists()
+        ui.onNodeWithText("PUSH").assertExists()
+        capture("demoJournal")
+        tap("Postępy")
+        capture("demoStats")
+        tap("Cele ćwiczeń")
+        capture("demoGoals")
+        icon("Wróć")
+        tap("Trening")
+        tap("Rozpocznij")
+        ui.onAllNodesWithContentDescription("Zalicz serię 1").onFirst().performClick()
+        capture("demoSession")
+        ui.activityRule.scenario.recreate()
+        ui.waitForIdle()
+        ui.runOnIdle {
+            check(vm.inDemo && vm.data.active?.checked == 1)
+            check(vm.store.state == original)
+        }
+        tap("Wyjdź")
+        tap("Zakończ demo")
+        ui.onNodeWithText("DEMO  ·  Dane przykładowe").assertDoesNotExist()
+        ui.runOnIdle { check(!vm.inDemo && vm.data == original && vm.store.state == original) }
+    }
+
+    @Test fun sharingGrantsOnlyReadAccessToOneImageAndKeepsProviderPrivate() {
+        awaitHome()
+        val context = ui.activity
+        val authority = "${context.packageName}.wrapped"
+        val provider = checkNotNull(context.packageManager.resolveContentProvider(authority, 0))
+        check(!provider.exported && provider.grantUriPermissions)
+        val uri = android.net.Uri.parse("content://$authority/stories/Repsledge-sample.png")
+        val intent = imageShareIntent(uri)
+        check(intent.action == android.content.Intent.ACTION_SEND && intent.type == "image/png")
+        check(intent.flags == android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        check(intent.clipData?.itemCount == 1 && intent.clipData?.getItemAt(0)?.uri == uri)
+        check(intent.getParcelableExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java) == uri)
+        check(!intent.hasExtra(android.content.Intent.EXTRA_TEXT))
+        val outside = File(context.filesDir, "repsledge-v1.json")
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            androidx.core.content.FileProvider.getUriForFile(context, authority, outside)
+        }
+    }
+
+    @Test fun calendarReschedulesCancelsAndPreservesSavedWork() {
+        awaitHome()
+        val date = java.time.LocalDate.now()
+        val vm = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java] }
+        ui.runOnIdle {
+            vm.change { it.schedulePlan("pull", datesForPlan(date,4,setOf(date.dayOfWeek))) }
+        }
+        icon("${date.label("d MMMM")}, zaplanowano trening")
+        ui.onNodeWithContentDescription("Zacznij Pull").performScrollTo().assertExists()
+        capture("scheduledCalendar")
+        icon("Termin Pull · ${date.label()}")
+        tap("Jutro")
+        tap("Przenieś trening")
+        ui.runOnIdle { check(vm.data.schedule.first().day == date.plusDays(1)) }
+        ui.onNodeWithText(date.plusDays(1).label("d MMMM yyyy")).assertExists()
+        tap("Trening")
+        icon("Plan tygodnia")
+        if (date.dayOfWeek == java.time.DayOfWeek.SUNDAY) icon("Następny tydzień")
+        val options = "Termin Pull · ${date.plusDays(1).label()}"
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(options))
+        icon(options)
+        tap("Usuń z kalendarza")
+        tap("Ten i kolejne z cyklu (4)")
+        ui.runOnIdle { check(vm.data.schedule.isEmpty() && vm.data.plans.size == 6) }
+    }
+
+    @Test fun searchHistoryAndInspectOldMeasurements() {
+        awaitHome()
+        val now = timestamp()
+        val set = Entry("80", "8", done = true)
+        val past = listOf(
+            Workout("Spokojny wtorek", blocks = listOf(Block("bench", listOf(set), note = "Żółta ławka")), started = now),
+            Workout("Test nóg", blocks = listOf(Block("squat", listOf(set))), started = now - 86400000L)
+        )
+        val items = listOf(80.0, 79.0, 76.0).mapIndexed { i, weight ->
+            Measurement(now - 86400000L*i, mapOf(Measure.WEIGHT to weight))
+        }
+        ui.runOnIdle {
+            val vm = androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java]
+            vm.change { it.copy(history = past, measurements = items) }
+        }
+        tap("Historia")
+        icon("Szukaj treningu")
+        val search = ui.onNodeWithContentDescription("Trening, ćwiczenie lub notatka")
+        search.performTextInput("zolta lawka")
+        ui.onNodeWithText("Spokojny wtorek").assertExists()
+        ui.onNodeWithText("Test nóg").assertDoesNotExist()
+        search.performTextReplacement("bench press")
+        tap("Spokojny wtorek")
+        icon("Wróć")
+        search.assertTextContains("bench press")
+        search.performTextReplacement("sztanga nog")
+        ui.onNodeWithText("Test nóg").assertExists()
+        tap("Zamknij")
+        tap("Postępy")
+        tap("Pomiary ciała")
+        val chart = ui.onNodeWithContentDescription("Wykres ·", substring = true)
+        chart.performTouchInput { click(centerLeft + androidx.compose.ui.geometry.Offset(1f, 0f)) }
+        ui.onNodeWithText("1 / 3").assertExists()
+        icon("Następny wynik")
+        ui.onNodeWithText("2 / 3").assertExists()
+        capture("chart_selected")
+        chart.performTouchInput { swipeRight() }
+        ui.onNodeWithText("3 / 3").assertExists()
+    }
+
     @Test fun startFromPlanAndRateSet() {
         awaitHome()
         tap("Push")
@@ -165,6 +440,66 @@ class FlowTest {
             ui.onNodeWithContentDescription("$name · 2").assertExists()
             capture(id)
             icon("Wróć")
+        }
+    }
+
+    @Test fun restoreVerifiesCheckpointAndCanUndoAnImport() {
+        awaitHome()
+        val vm = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java] }
+        val original = Logbook(favorites = setOf("bench"), goals = listOf(ExerciseGoal("bench", 72.5, 6)))
+            .schedulePlan("push", listOf(java.time.LocalDate.now()))
+        val imported = Logbook(settings = Settings(goal = 5), favorites = setOf("plank"))
+        ui.runOnIdle {
+            vm.change { original }
+            kotlinx.coroutines.runBlocking {
+                val bad = imported.copy(favorites = setOf("unknown"))
+                check(runCatching { vm.restore(bad) }.isFailure)
+                check(vm.data == original && !vm.store.restoring)
+                vm.restore(imported)
+                check(vm.store.hasPrevious)
+                check(vm.store.previous() == original)
+                check(vm.data == imported)
+            }
+        }
+        icon("Ustawienia")
+        ui.onNodeWithText("Wróć do dziennika sprzed importu").performScrollTo().performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Zastąp dane").fetchSemanticsNodes().isNotEmpty() }
+        tap("Zastąp dane")
+        ui.waitUntil(5000) { ui.onAllNodesWithText("PUSH").fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnIdle {
+            check(vm.data == original)
+            kotlinx.coroutines.runBlocking {
+                check(vm.store.previous() == imported)
+                vm.store.forgetPrevious()
+                check(!vm.store.hasPrevious)
+                check(runCatching { vm.store.previous() }.isFailure)
+                check(vm.data == original)
+            }
+        }
+    }
+
+    @Test @Config(sdk = [26,35])
+    fun experimentalVersionWorksAtAndroidBoundaries() {
+        awaitHome()
+        if (!BuildConfig.APPLICATION_ID.endsWith(".preview")) {
+            check(BuildConfig.VERSION_NAME.endsWith("-experimental"))
+            check(ui.activity.packageName == "pl.repsledge.experimental")
+        }
+        val vm = ui.runOnIdle { androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java] }
+        tap("Push")
+        tap("Zaplanuj trening")
+        tap("Dodaj do kalendarza")
+        icon("Wróć")
+        tap("Rozpocznij")
+        ui.onAllNodesWithContentDescription("Obciążenie 1").onFirst().performTextInput("80")
+        ui.onAllNodesWithContentDescription("Zalicz serię 1").onFirst().performClick()
+        tap("Zakończ")
+        tap("Zapisz trening")
+        tap("Karta treningu")
+        ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("Podgląd · Noc", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnIdle {
+            check(vm.data.history.single().planId == "push" && vm.data.active == null)
+            check(!vm.store.writeError)
         }
     }
 
@@ -306,6 +641,13 @@ class FlowTest {
     fun compactPhone() {
         awaitHome()
         capture("small")
+        tap("Push")
+        tap("Zaplanuj trening")
+        tap("Dodaj do kalendarza")
+        icon("Wróć")
+        capture("small_planned")
+        ui.onNodeWithText("Rozpocznij").assertIsDisplayed()
+        ui.onNodeWithText("Dowolny").assertIsDisplayed()
         icon("Rozpocznij Push")
         capture("small_editor")
         ui.onAllNodesWithContentDescription("Obciążenie 1").onFirst().performTextInput("100")

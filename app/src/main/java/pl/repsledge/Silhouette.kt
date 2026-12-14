@@ -19,7 +19,8 @@ import androidx.core.graphics.PathParser
 import pl.repsledge.Muscle.*
 
 private fun shape(path: String) = PathParser.createPathFromPathData(path).asComposePath()
-private val logo = shape("M7,1H27Q32,1 30,7L28,13Q27,16 22,16L27,26H18L12,12H20L22,7H5ZM4,11H11L6,26H0Z")
+const val REPSLEDGE_MARK = "M7,1H27Q32,1 30,7L28,13Q27,16 22,16L27,26H18L12,12H20L22,7H5ZM4,11H11L6,26H0Z"
+private val logo = shape(REPSLEDGE_MARK)
 
 @Composable
 fun Wordmark() {

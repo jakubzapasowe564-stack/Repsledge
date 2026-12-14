@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -132,8 +131,9 @@ private fun LiveHeader(vm: Journal, w: Workout) {
                 vm.update(w.togglePause(timestamp()))
             }
             Spacer(Modifier.width(10.dp))
+            val metric = remember(w, vm.data.settings.warmups) { vm.data.workoutMetric(w, rounded = true) }
             StatRow((if (paused) "Pauza" else "Czas") to w.elapsed(now).clock(),
-                "Objętość" to "${vm.data.volume(w).roundToInt()} kg", "Serie" to "${w.checked} / ${w.total}")
+                metric.title to metric.value, "Serie" to "${w.checked} / ${w.total}")
         }
         if (w.total > 0) LinearProgressIndicator(progress = { w.checked.toFloat() / w.total },
             modifier = Modifier.fillMaxWidth().padding(top = 9.dp), trackColor = Line)
@@ -158,9 +158,12 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
     val kind = ex.kind
     val live = vm.mode == Mode.LIVE
     val plan = vm.mode == Mode.PLAN
-    val previous = remember(book.history, w.started, ex.id) {
-        book.previous(ex.id, if (plan) Long.MAX_VALUE else w.started)?.sets.orEmpty()
+    val before = if (plan) Long.MAX_VALUE else w.started
+    val occurrence = w.blocks.take(i).count { it.exercise == ex.id }
+    val pastBlock = remember(book.history, before, ex.id, occurrence) {
+        book.previous(ex.id, before, occurrence)
     }
+    val previous = block.alignedWith(pastBlock)
     var popup by remember { mutableStateOf("") }
     var index by remember { mutableIntStateOf(0) }
     val rest = block.rest ?: book.settings.rest
@@ -183,8 +186,8 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
         vm.update(changed)
         if (live && completed) {
             changed.nextInSuperset(i)?.let(jump)
-            val old = book.records(w)
-            if (book.records(changed).any { it !in old && it.first == ex }) vm.toast("Nowy rekord!  ·  ${ex.name}")
+            val old = book.records(w, ex.id)
+            if (book.records(changed, ex.id).any { it !in old }) vm.toast("Nowy rekord!  ·  ${ex.name}")
         }
     }
     Panel(pad = 11) {
@@ -199,9 +202,13 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
                     if (block.sets.all { it.done }) Symbol(Icons.Rounded.CheckCircle, "Ukończono", Lime, 16)
                 }
             }
+            if (pastBlock != null) IconTap(Icons.Rounded.History, "Ostatnie wyniki · ${ex.name}", Muted, size = 39, iconSize = 21) {
+                popup = "recent"
+            }
             IconTap(Icons.Rounded.MoreHoriz, "Opcje ćwiczenia", size = 39) { popup = "options" }
         }
         if (block.note.isNotBlank()) Hint(block.note, Modifier.padding(top = 8.dp))
+        if (live) ExerciseTarget(vm, ex, w)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Link(if (rest == 0) "Bez przerwy" else rest.clock(), Icons.Rounded.Timer) { popup = "rest" }
             Spacer(Modifier.weight(1f))
@@ -266,6 +273,10 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
     }
     fun close() { popup = "" }
     when (popup) {
+        "recent" -> RecentResults(book, ex, block, before, occurrence, ::close) {
+            modify(it)
+            close()
+        }
         "demo" -> Popup(ex.name, ::close) {
             Movement(ex)
             Label(ex.tip.ifBlank { ex.kind.title })
@@ -273,6 +284,7 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
         "batch" -> BatchSets(block, kind, ::close) { modify(it); close() }
         "options" -> Popup(ex.name, ::close) {
             if (ex.id in builtIns) ItemRow(Icons.Rounded.Visibility, "Pokaż ćwiczenie") { popup = "demo" }
+            ItemRow(Icons.Rounded.TrackChanges, if (book.goals.any { it.exercise == ex.id }) "Edytuj cel" else "Ustaw cel") { popup = "goal" }
             ItemRow(Icons.Rounded.Tune, "Ustaw serie") { popup = "batch" }
             if (i < w.blocks.lastIndex) ItemRow(Icons.Rounded.Link, if (block.linkNext) "Rozłącz superserię" else "Połącz z następnym ćwiczeniem",
                 "Superseria bez przerwy między ćwiczeniami") { modify(block.copy(linkNext = !block.linkNext)); close() }
@@ -288,8 +300,10 @@ private fun BlockCard(vm: Journal, w: Workout, i: Int, block: Block, jump: (Int)
             }
             ItemRow(Icons.Rounded.DeleteOutline, "Usuń ćwiczenie", color = Danger) { popup = "remove" }
         }
+        "goal" -> GoalDialog(vm, ex, ::close)
         "remove", "replace" -> Confirm(if (popup == "remove") "Usunąć ćwiczenie?" else "Zamienić ćwiczenie?",
-            "Wszystkie serie tego ćwiczenia zostaną usunięte po zatwierdzeniu.",
+            if (popup == "replace" && live) "Zaliczone serie zostaną przy tym ćwiczeniu. Pozostałe przeniesiemy do zamiennika bez kopiowania ciężaru."
+            else "Wszystkie serie tego ćwiczenia zostaną usunięte po zatwierdzeniu.",
             if (popup == "remove") "Usuń" else "Wybierz zamiennik", ::close) {
             if (popup == "replace") vm.open(Page.Pick(i))
             else vm.update(w.copy(blocks = w.blocks.mapIndexedNotNull { pos, b -> when (pos) {

@@ -1,6 +1,8 @@
 package pl.repsledge
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,23 +15,59 @@ import androidx.compose.ui.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import java.time.*
+import kotlin.math.roundToInt
 
-
+fun nearestPoint(x: Float, width: Int, count: Int): Int {
+    require(count > 0)
+    if (count == 1 || width <= 0) return 0
+    return ((x / width).coerceIn(0f, 1f) * (count - 1)).roundToInt()
+}
 
 @Composable
 fun Trend(points: List<Pair<String, Double>>, unit: String) {
     if (points.isEmpty()) return
     val low = points.minOf { it.second }
     val high = points.maxOf { it.second }
-    val recent = points.last().second
+    var selected by remember(points, unit) { mutableIntStateOf(points.lastIndex) }
+    val (day, value) = points[selected]
+    val result = "${value.label()} $unit"
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label("${recent.label()} $unit", Modifier.weight(1f), 23, Lime, FontWeight.Bold)
-        if (points.size > 1) Hint("Min. ${low.label()}  ·  Maks. ${high.label()}")
+        Column(Modifier.weight(1f)) {
+            Label(result, size = 23, color = Lime, weight = FontWeight.Bold)
+            if (points.size > 1) Hint(day)
+        }
+        if (points.size > 1) {
+            IconTap(Icons.Rounded.ChevronLeft, "Poprzedni wynik", if (selected == 0) Muted else Paper, Surface2, 39) {
+                selected = (selected - 1).coerceAtLeast(0)
+            }
+            Spacer(Modifier.width(7.dp))
+            IconTap(Icons.Rounded.ChevronRight, "Następny wynik", if (selected == points.lastIndex) Muted else Paper, Surface2, 39) {
+                selected = (selected + 1).coerceAtMost(points.lastIndex)
+            }
+        }
     }
-    Canvas(Modifier.fillMaxWidth().height(116.dp).padding(5.dp, 12.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(116.dp).padding(6.dp, 12.dp)
+        .semantics {
+            contentDescription = "Wykres · $day · $result"
+            if (points.size > 1) {
+                progressBarRangeInfo = ProgressBarRangeInfo(selected.toFloat(), 0f..points.lastIndex.toFloat(), points.size-2)
+                setProgress { at ->
+                    selected = at.roundToInt().coerceIn(points.indices)
+                    true
+                }
+            }
+        }
+        .pointerInput(points) { detectTapGestures { selected = nearestPoint(it.x, size.width, points.size) } }
+        .pointerInput(points) {
+            detectHorizontalDragGestures { change, _ ->
+                selected = nearestPoint(change.position.x, size.width, points.size)
+            }
+        }) {
         repeat(4) { n ->
             val y = size.height * n / 3
             drawLine(Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
@@ -49,11 +87,18 @@ fun Trend(points: List<Pair<String, Double>>, unit: String) {
         line.close()
         if (points.size > 1) drawPath(line, Brush.verticalGradient(listOf(Lime.copy(.24f), Lime.copy(0f))))
         if (points.size <= 25) coords.forEach { drawCircle(Lime, 3.dp.toPx(), it) }
-        drawCircle(Lime, 5.dp.toPx(), coords.last())
+        val spot = coords[selected]
+        if (points.size > 1) drawLine(Lime.copy(.55f), Offset(spot.x,0f), Offset(spot.x,size.height),
+            1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
+        drawCircle(Surface1, 7.dp.toPx(), spot)
+        drawCircle(Lime, 5.dp.toPx(), spot)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Hint(points.first().first)
-        if (points.size > 1) Hint(points.last().first)
+        if (points.size == 1) Hint(day) else {
+            Hint("Min. ${low.label()}")
+            Hint("${selected+1} / ${points.size}")
+            Hint("Maks. ${high.label()}")
+        }
     }
 }
 
@@ -128,6 +173,7 @@ fun Statistics(vm: Journal) {
             }
         }
         item { WrappedCard(vm, today) }
+        item { GoalOverview(vm) }
         item {
             Panel(pad = 10) {
                 val last = book.measurements.firstNotNullOfOrNull { it.values[Measure.WEIGHT] }
@@ -185,7 +231,7 @@ fun Statistics(vm: Journal) {
                         Spacer(Modifier.height(12.dp))
                         Options(metrics.map { it.name }, metrics[metric].name) { name -> metric = metrics.indexOfFirst { it.name == name } }
                         Trend(history.asReversed().map { (date, rows) ->
-                            date.label("dd.MM") to rows.bests(exercise.kind)[metric].value
+                            date.label("d MMM yyyy") to rows.bests(exercise.kind)[metric].value
                         }, metrics[metric].unit)
                     }
                 }
@@ -199,7 +245,7 @@ fun Statistics(vm: Journal) {
                     Heading("${sessions.sumOf { book.volume(it) }.label()} kg")
                     if (sessions.any { book.volume(it) > 0 }) {
                         Heading("Objętość na trening", Modifier.padding(top = 14.dp), 19)
-                        Trend(sessions.asReversed().map { it.trainingDay().label("dd.MM") to book.volume(it) }, "kg")
+                        Trend(sessions.asReversed().map { it.trainingDay().label("d MMM yyyy") to book.volume(it) }, "kg")
                     }
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = gap) {
                         val trained = byMuscle(sessions).keys
@@ -227,7 +273,7 @@ fun Measurements(vm: Journal) {
         item {
             Options(Measure.entries.map { it.title }, metric.title) { name -> metric = Measure.entries.first { it.title == name } }
         }
-        val points = items.asReversed().mapNotNull { m -> m.values[metric]?.let { m.date.day().label("dd.MM") to it } }
+        val points = items.asReversed().mapNotNull { m -> m.values[metric]?.let { m.date.day().label("d MMM yyyy") to it } }
         if (points.isNotEmpty()) item { Panel { Tiny(metric.title); Trend(points, metric.unit) } }
         else item { Hint("Brak pomiarów dla tej kategorii.") }
         if (items.isEmpty()) item {

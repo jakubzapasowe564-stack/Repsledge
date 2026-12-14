@@ -12,15 +12,13 @@ android {
     defaultConfig {
         applicationId = "pl.repsledge"
         val preview = providers.gradleProperty("wrappedPreview").isPresent
-        if (preview) {
-            applicationIdSuffix = ".preview"
-            versionNameSuffix = "-preview"
-        }
-        manifestPlaceholders["appLabel"] = if (preview) "Repsledge Preview" else "Repsledge"
+        applicationIdSuffix = if (preview) ".preview" else ".experimental"
+        versionNameSuffix = if (preview) "-preview" else "-experimental"
+        manifestPlaceholders["appLabel"] = if (preview) "Repsledge Preview" else "Repsledge Experimental"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "2.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

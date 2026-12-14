@@ -1,23 +1,36 @@
-# Repsledge
+# Repsledge 2.0.0 Experimental
 
-Repsledge to polski dziennik treningowy na Androida. Zapisuj serie w trakcie treningu, wracaj do poprzednich wyników i śledź swoje postępy. Aplikacja działa offline i bez konta.
+Polski dziennik treningowy na Androida. Zaplanuj tydzień, zapisuj serie na siłowni i sprawdzaj, ile brakuje Ci do kolejnego celu. Repsledge działa offline i bez konta.
 
-## Co znajdziesz w aplikacji
+[Pobierz 2.0.0 Experimental](https://github.com/jakubzapasowe564-stack/Repsledge/releases/tag/v2.0.0-experimental) · [Pobierz wersję stabilną](https://github.com/jakubzapasowe564-stack/Repsledge/releases/latest)
 
-- 6 gotowych planów, w tym Push/Pull/Legs, trening całego ciała i trening w domu. Możesz też ułożyć własny plan.
-- 192 ćwiczenia ze zdjęciami lub schematami ruchu. Wyszukuj po nazwie, sprzęcie i partii mięśni albo dodaj własne ćwiczenie.
-- Planowanie kilku serii naraz, szybki wybór ćwiczenia w trakcie treningu i automatyczne przechodzenie między ćwiczeniami w superserii.
-- Zapis ciężaru, powtórzeń, czasu, dystansu i odczuwanego wysiłku. Minutnik odlicza przerwę między seriami.
-- W Postępach sprawdzisz regularność z ostatnich ośmiu tygodni, porównasz serie na poszczególne partie i zobaczysz, ile powtórzeń udało się zrobić z tym samym ciężarem.
-- Repsledge Wrapped pokazuje Twoje półrocze i rok w formie animowanej relacji. W Postępach możesz obejrzeć demo, wrócić do wcześniejszych relacji i udostępnić wybraną planszę.
-- Kalendarz treningów, rekordy osobiste i pomiary ciała.
-- Automatyczny zapis bieżącego treningu i możliwość zapisania kopii dziennika.
-- W ustawieniach możesz sprawdzić, czy na GitHubie pojawiła się nowsza wersja. Tylko ta funkcja wymaga internetu. Dziennik zostaje na urządzeniu.
+**Experimental to wersja testowa.** Instaluje się obok stabilnej aplikacji i ma własny dziennik. Obie wersje działają od Androida 8.0.
 
-## Pobierz
+## Sprawdź od razu
 
-Aplikacja działa na telefonach z Androidem 8.0 lub nowszym. Plik instalacyjny znajdziesz w [wydaniach Repsledge](https://github.com/jakubzapasowe564-stack/Repsledge/releases).
+Na ekranie **Trening** wybierz **Wypróbuj na przykładzie**. Rozpocznij dzisiejszy plan Push, zalicz serię i zapisz trening. Zobaczysz swoją kartę z wynikiem. W **Postępach** czekają przykładowe cele, wykresy i Repsledge Wrapped za półrocze oraz rok. Po wyjściu z demo jego zmiany znikną.
 
-![Ekran główny, zapis treningu i wykresy postępów w Repsledge](docs/podglad.png)
+![Plan na dziś, zapisywanie serii i postępy w trybie demo](docs/podglad.png)
 
-Na podglądzie widać przykładowe wyniki treningowe.
+## Co nowego
+
+- **Plan tygodnia** pozwala przypisać trening do jednego dnia lub kilku dni w tygodniu na maksymalnie 12 tygodni. Możesz przełożyć pojedynczy termin lub odwołać resztę cyklu.
+- **Cele ćwiczeń** pokazują, ile brakuje do wyniku, np. 80 kg × 8 powtórzeń. Cel możesz też ustawić dla liczby powtórzeń, czasu lub dystansu. Liczą się ukończone serie robocze.
+- **Ulubione i zamienniki** przyspieszają wybór ćwiczenia. Gdy sprzęt jest zajęty, możesz zmienić ćwiczenie w trakcie treningu. Wykonane serie zostaną przy poprzednim ruchu.
+- **Poprzednie wyniki** możesz skopiować z jednego z trzech ostatnich treningów z danym ćwiczeniem. Rozgrzewki i serie robocze są dopasowywane osobno.
+- **Historia i wykresy** pomagają odszukać trening po nazwie ćwiczenia lub notatce i sprawdzić wynik z konkretnego dnia.
+- **Karta treningu** ma dwa pionowe wzory i przezroczystą naklejkę. Możesz ukryć nazwę, datę i listę ćwiczeń. Notatki zostają w dzienniku.
+
+## Na co dzień
+
+Masz do wyboru 6 gotowych planów i 192 ćwiczenia ze zdjęciami lub schematami ruchu. Możesz też dodawać własne plany i ćwiczenia. Aplikacja zapisuje trwający trening, odlicza przerwy i prowadzi przez superserie. W Postępach sprawdzisz regularność, rekordy, liczbę serii na poszczególne partie i pomiary ciała.
+
+## Jak skopiować swoje treningi
+
+1. W stabilnej aplikacji otwórz **Ustawienia → Zapisz kopię dziennika**.
+2. W Repsledge Experimental wybierz **Ustawienia → Przywróć z kopii** i wskaż zapisany plik.
+3. Sprawdź liczbę treningów i planów przed potwierdzeniem. Import zastąpi dane w Experimental. W ustawieniach możesz wrócić do dziennika sprzed ostatniego importu.
+
+Oba dzienniki działają niezależnie. Nowe treningi nie przenoszą się między nimi automatycznie. Kopia zawiera też pomiary ciała, więc przechowuj ją w bezpiecznym miejscu.
+
+W ustawieniach możesz ręcznie sprawdzić aktualizacje. Experimental wyszukuje wyłącznie wydania testowe. Tylko sprawdzanie i pobieranie aktualizacji wymaga połączenia z internetem.

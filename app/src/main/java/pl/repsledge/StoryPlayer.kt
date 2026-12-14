@@ -1,7 +1,5 @@
 package pl.repsledge
 
-import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,9 +22,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
-import java.io.File
 
 @Composable
 fun StoryPlayer(story:Story,vm:Journal,close:()->Unit) {
@@ -92,20 +88,8 @@ fun StoryPlayer(story:Story,vm:Journal,close:()->Unit) {
         paused=true
         scope.launch {
             try {
-                val target=withContext(Dispatchers.IO) {
-                    val bitmap=StoryArt(context,story).poster(scene)
-                    val file=File(File(context.cacheDir,"wrapped").apply { mkdirs() },
-                        "Repsledge-${story.start}-${story.period}-${story.demo}-${scene.name}.png")
-                    val stream=if(uri==null) file.outputStream() else checkNotNull(context.contentResolver.openOutputStream(uri))
-                    try { stream.use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) } }
-                    finally { bitmap.recycle() }
-                    uri ?: FileProvider.getUriForFile(context,"${context.packageName}.wrapped",file)
-                }
-                if(uri==null) {
-                    val send=Intent(Intent.ACTION_SEND).setType("image/png")
-                        .putExtra(Intent.EXTRA_STREAM,target).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(Intent.createChooser(send,"Udostępnij planszę"))
-                } else vm.toast("Plansza zapisana")
+                val target = context.writeShareImage(uri) { StoryArt(context,story).poster(scene) }
+                if (uri == null) context.shareImage(target, "Udostępnij planszę") else vm.toast("Plansza zapisana")
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) { vm.toast("Nie udało się wyeksportować planszy.") }
             finally { busy=false }

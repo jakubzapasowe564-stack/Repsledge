@@ -19,9 +19,10 @@ import java.net.URL
 private const val REPO = "jakubzapasowe564-stack/Repsledge"
 private const val RELEASES = "https://github.com/$REPO/releases"
 private val stableVersion = Regex("""v?([0-9]+)\.([0-9]+)\.([0-9]+)""")
+private const val EXPERIMENTAL = "-experimental"
 
 private fun versionParts(version: String) =
-    requireNotNull(stableVersion.matchEntire(version)).groupValues.drop(1).map { it.toInt() }
+    requireNotNull(stableVersion.matchEntire(version.removeSuffix(EXPERIMENTAL))).groupValues.drop(1).map { it.toInt() }
 
 data class PublicRelease(val version: String, val page: String, val apk: String?) {
     fun newerThan(installed: String): Boolean {
@@ -32,10 +33,18 @@ data class PublicRelease(val version: String, val page: String, val apk: String?
     }
 }
 
-fun readRelease(json: String): PublicRelease {
-    val data = Json.parseToJsonElement(json).jsonObject
-    require(!data.getValue("draft").jsonPrimitive.boolean && !data.getValue("prerelease").jsonPrimitive.boolean)
+fun readRelease(json: String): PublicRelease = parseRelease(Json.parseToJsonElement(json).jsonObject, false)
+
+fun readExperimentalReleases(json: String): PublicRelease? {
+    val releases = Json.parseToJsonElement(json).jsonArray
+    return releases.mapNotNull { item -> runCatching { parseRelease(item.jsonObject, true) }.getOrNull() }
+        .reduceOrNull { best, next -> if (next.newerThan(best.version)) next else best }
+}
+
+private fun parseRelease(data: JsonObject, experimental: Boolean): PublicRelease {
+    require(!data.getValue("draft").jsonPrimitive.boolean && data.getValue("prerelease").jsonPrimitive.boolean == experimental)
     val tag = data.getValue("tag_name").jsonPrimitive.content
+    require(tag.endsWith(EXPERIMENTAL) == experimental)
     versionParts(tag)
     val version = tag.removePrefix("v")
     val expected = "$RELEASES/download/$tag/Repsledge-$version.apk"
@@ -49,8 +58,11 @@ fun readRelease(json: String): PublicRelease {
 }
 
 // The check is manual. No journal contents or identifiers are sent.
-fun latestRelease(): PublicRelease {
-    val connection = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+fun latestRelease(): PublicRelease = readRelease(fetchReleases("/latest"))
+fun latestExperiment(): PublicRelease? = readExperimentalReleases(fetchReleases("?per_page=30"))
+
+private fun fetchReleases(path: String): String {
+    val connection = URL("https://api.github.com/repos/$REPO/releases$path").openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 7000
         connection.readTimeout = 8000
@@ -68,7 +80,7 @@ fun latestRelease(): PublicRelease {
                 require(json.length + n <= 1024 * 1024)
                 json.append(buffer, 0, n)
             }
-            readRelease(json.toString())
+            json.toString()
         }
     } finally { connection.disconnect() }
 }
@@ -79,13 +91,19 @@ fun UpdatesDialog(close: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var release by remember { mutableStateOf<PublicRelease?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    val experimental = BuildConfig.APPLICATION_ID.endsWith(".experimental")
     var noBrowser by remember { mutableStateOf(false) }
     fun open(url: String) {
         noBrowser = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }.isFailure
     }
     LaunchedEffect(attempt) {
         loading = true
-        release = withContext(Dispatchers.IO) { runCatching { latestRelease() }.getOrNull() }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { if (experimental) latestExperiment() else latestRelease() }
+        }
+        failed = result.isFailure
+        release = result.getOrNull()
         loading = false
     }
     Popup("Aktualizacje", close) {
@@ -93,16 +111,18 @@ fun UpdatesDialog(close: () -> Unit) {
         val current = BuildConfig.VERSION_NAME
         val latest = release
         Hint("Na telefonie · Repsledge $current")
+        if (experimental) Hint("Sprawdzamy tylko wersje Experimental. Stabilny Repsledge ma osobny dziennik.")
         when {
             loading -> {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Hint("Sprawdzam najnowsze wydanie na GitHubie…")
             }
-            latest == null -> {
+            failed -> {
                 Label("Nie udało się sprawdzić aktualizacji.")
                 Hint("Sprawdź połączenie z internetem lub spróbuj później. Dziennik działa offline.")
                 Action("Spróbuj ponownie", Modifier.fillMaxWidth(), Icons.Rounded.Refresh) { attempt++ }
             }
+            latest == null -> Label("Na GitHubie nie ma jeszcze wydania Experimental.")
             preview -> {
                 Label(if (latest.newerThan(current)) "Nowsze wydanie publiczne · ${latest.version}"
                       else "Wersja publiczna · ${latest.version}")
@@ -115,7 +135,7 @@ fun UpdatesDialog(close: () -> Unit) {
                     Action("Pobierz APK", Modifier.fillMaxWidth(), Icons.Rounded.Download) { open(latest.apk) }
                 } else Hint("Sprawdź dostępne pliki na stronie wydania.")
             }
-            else -> Label("Brak nowszej wersji. Najnowsze wydanie to ${latest.version}.")
+            else -> Label("Brak nowszej wersji. Najnowsze wydanie na GitHubie to ${latest.version}.")
         }
         if (!loading) Link("Otwórz wydania na GitHubie", Icons.AutoMirrored.Rounded.OpenInNew) { open(latest?.page ?: RELEASES) }
         if (noBrowser) Hint("Nie udało się otworzyć przeglądarki. $RELEASES")

@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,21 +41,36 @@ fun Repsledge(vm: Journal = viewModel()) {
     LaunchedEffect(vm) {
         for (msg in vm.messages) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
-    val book = vm.store.state
+    val book = vm.visibleBook
     MaterialTheme(colorScheme = palette) {
         Box(Modifier.fillMaxSize().background(Ink).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             if (book == null) {
                 if (vm.store.readError) Empty(Icons.Rounded.ErrorOutline, "Nie udało się odczytać dziennika",
                     "Zachowaliśmy plik na urządzeniu. Spróbuj wczytać dane ponownie.") {
                     Action("Spróbuj ponownie") { vm.store.reload() }
+                    if (vm.store.hasPrevious) {
+                        val scope = rememberCoroutineScope()
+                        var recover by remember { mutableStateOf(false) }
+                        Link("Wczytaj kopię sprzed importu", Icons.Rounded.Restore) { recover = true }
+                        if (recover) Confirm("Wczytać poprzedni dziennik?",
+                            "Lokalna kopia sprzed importu zastąpi nieczytelny dziennik.",
+                            "Przywróć kopię", { recover = false }) {
+                            recover = false
+                            scope.launch {
+                                runCatching { vm.store.previous() }.onSuccess { vm.store.write(it) }
+                                    .onFailure { vm.toast("Nie udało się odczytać kopii.") }
+                            }
+                        }
+                    }
                 } else CircularProgressIndicator(Modifier.align(Alignment.Center))
                 return@Box
             }
             val page = vm.navigation.lastOrNull()
             val active = book.active
             val view = LocalView.current
-            DisposableEffect(active != null && page == Page.Editor && book.settings.keepAwake) {
-                view.keepScreenOn = active != null && page == Page.Editor && book.settings.keepAwake
+            val keepAwake = active != null && page == Page.Editor && vm.mode == Mode.LIVE && book.settings.keepAwake
+            DisposableEffect(keepAwake) {
+                view.keepScreenOn = keepAwake
                 onDispose { view.keepScreenOn = false }
             }
             val rest = active?.restUntil ?: 0L
@@ -75,26 +92,39 @@ fun Repsledge(vm: Journal = viewModel()) {
                 }
             }
             BackHandler(page != null || vm.tab != Tab.HOME) { vm.back() }
+            val savedTabs = key(vm.inDemo, vm.restored) { rememberSaveableStateHolder() }
             Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-                if (vm.store.writeError) {
+                if (vm.inDemo) DemoBanner(vm)
+                if (vm.store.writeError && !vm.inDemo) {
                     Link("Błąd zapisu. Ponów próbę", Icons.Rounded.Warning, Danger) { vm.store.write(vm.data) }
                 }
                 Column(Modifier.weight(1f)) {
                     when (page) {
-                        null -> when (vm.tab) {
-                            Tab.HOME -> Home(vm)
-                            Tab.HISTORY -> History(vm)
-                            Tab.LIBRARY -> Library(vm, null)
-                            Tab.STATS -> Statistics(vm)
+                        null -> savedTabs.SaveableStateProvider(vm.tab.name) {
+                            when (vm.tab) {
+                                Tab.HOME -> Home(vm)
+                                Tab.HISTORY -> key(vm.historyStart) { History(vm) }
+                                Tab.LIBRARY -> Library(vm, null)
+                                Tab.STATS -> Statistics(vm)
+                            }
                         }
                         Page.Editor -> Editor(vm)
                         Page.Settings -> Preferences(vm)
                         Page.Measurements -> Measurements(vm)
+                        Page.Goals -> Goals(vm)
                         Page.Wrapped -> Wrapped(vm)
+                        is Page.Week -> WeekPlanner(vm, page.date)
                         is Page.Pick -> Library(vm, page)
                         is Page.ExerciseInfo -> ExerciseInfo(vm, book.exercise(page.id))
-                        is Page.Plan -> PlanInfo(vm, book.plans.first { it.id == page.id })
-                        is Page.Session -> SessionInfo(vm, book.history.first { it.id == page.id }, page.saved)
+                        is Page.Plan -> {
+                            val plan = book.plans.firstOrNull { it.id == page.id }
+                            if (plan != null) PlanInfo(vm, plan) else LaunchedEffect(page) { vm.back() }
+                        }
+                        is Page.Session -> {
+                            val workout = book.history.firstOrNull { it.id == page.id }
+                            if (workout != null) SessionInfo(vm, workout, page.saved) else LaunchedEffect(page) { vm.back() }
+                        }
+                        is Page.Share -> ShareWorkout(vm, book.history.first { it.id == page.id })
                     }
                 }
                 if (page == null) {
@@ -113,6 +143,18 @@ fun Repsledge(vm: Journal = viewModel()) {
                 "Porzuć zmiany", { vm.askDiscard = false }, vm::discardDraft)
         }
     }
+}
+
+@Composable
+private fun DemoBanner(vm: Journal) {
+    var close by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(Amber.copy(.14f)).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Label("DEMO  ·  Dane przykładowe", Modifier.weight(1f), size = 13, color = Amber, weight = FontWeight.Bold)
+        Link("Wyjdź", Icons.Rounded.Close, Amber) { close = true }
+    }
+    if (close) Confirm("Wyjść z demo?", "Zmiany z trybu demo znikną. Wrócisz do swojego dziennika.",
+        "Zakończ demo", { close = false }) { vm.toggleDemo() }
 }
 
 @Composable

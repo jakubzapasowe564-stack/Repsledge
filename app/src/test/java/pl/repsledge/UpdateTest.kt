@@ -27,10 +27,35 @@ class UpdateTest {
         assertThrows(IllegalArgumentException::class.java) { readRelease("broken") }
     }
 
+    @Test fun experimentalAndStableChannelsStaySeparate() {
+        fun experiment(version: String) = response.replace("1.10.1", "$version-experimental")
+            .replace("\"prerelease\":false", "\"prerelease\":true")
+        val test = experiment("2.0.0")
+        val releases = "[$response, $test, ${experiment("2.0.2")}, ${experiment("2.0.10")}, ${experiment("2.0.9")}]"
+        val latest = checkNotNull(readExperimentalReleases(releases))
+        assertEquals("2.0.10-experimental", latest.version)
+        assertEquals(url.replace("1.10.1","2.0.10-experimental"), latest.apk)
+        assertTrue(latest.newerThan("2.0.0-experimental"))
+        assertFalse(latest.newerThan("2.0.10-experimental"))
+        assertFalse(latest.newerThan("2.1.0-experimental"))
+        assertNull(readExperimentalReleases("[$response]"))
+        assertNull(readExperimentalReleases("[${test.replace("false","true")}]"))
+        assertNull(readExperimentalReleases("[${test.replace("-experimental","-alpha")}]"))
+        assertNull(readExperimentalReleases("[${test.replace("github.com","example.org")}]")?.apk)
+        assertThrows(IllegalArgumentException::class.java) { readRelease(test) }
+        assertThrows(IllegalArgumentException::class.java) { readRelease(test.replace("true", "false")) }
+    }
+
     @Test fun checkPublicReleaseWhenRequested() {
         if (System.getenv("REPSLEDGE_CHECK_LIVE") != "1") return
         val release = latestRelease()
         println("Public release: $release")
         assertNotNull(release.apk)
+        val experiment = latestExperiment()
+        println("Experimental release: $experiment")
+        if (System.getenv("REPSLEDGE_REQUIRE_EXPERIMENTAL") == "1") {
+            assertEquals("2.0.0-experimental", experiment?.version)
+            assertNotNull(experiment?.apk)
+        }
     }
 }

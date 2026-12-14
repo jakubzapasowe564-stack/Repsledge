@@ -89,6 +89,25 @@ data class Block(
     val key: String = uid()
 ) {
     fun completed(warmups: Boolean = true) = sets.filter { it.done && (warmups || it.type != SetType.WARM) }
+
+    // Match the nth set of each type, even if a warm-up or a drop set was added.
+    fun alignedWith(past: Block?): List<Entry?> {
+        val groups = past?.sets.orEmpty().groupBy { it.type }
+        val positions = IntArray(SetType.entries.size)
+        return sets.map { groups[it.type]?.getOrNull(positions[it.type.ordinal]++) }
+    }
+
+    fun withPrevious(past: Block?, fillBlanksOnly: Boolean): Block {
+        val matched = alignedWith(past)
+        return copy(sets = sets.mapIndexed { i, current ->
+            val last = matched[i]
+            if (current.done || last == null) current
+            else current.copy(
+                weight = if (fillBlanksOnly && current.weight.isNotBlank()) current.weight else last.weight,
+                reps = if (fillBlanksOnly && current.reps.isNotBlank()) current.reps else last.reps
+            )
+        })
+    }
 }
 
 @Serializable
@@ -116,7 +135,7 @@ data class Workout(
     fun togglePause(now: Long) = copy(seconds = elapsed(now), runningSince = if (runningSince == null) now else null)
     fun asPlan(newName: String = name, newId: String = uid()) = Workout(
         name = newName.trim(), id = newId, note = note, folder = folder,
-        blocks = blocks.map { b -> b.copy(sets = b.sets.map { it.copy(done = false) }) }
+        blocks = blocks.map { b -> b.copy(sets = b.sets.map { it.copy(done = false, rpe = "") }) }
     )
     fun finished(now: Long): Workout = copy(
         name = name.trim().ifEmpty { "Trening dowolny" }, runningSince = null,
@@ -149,7 +168,8 @@ data class Workout(
             next != null && !next.done && next.type == SetType.NORMAL && next.weight.isBlank()) {
             rows[j + 1] = next.copy(weight = entry.weight)
         }
-        val end = if (live && checked && !b.linkNext && rest > 0) now + rest * 1000L else 0
+        val nextInRound = nextInSuperset(i)?.let { it > i } == true
+        val end = if (live && checked && !nextInRound && rest > 0) now + rest * 1000L else 0
         return update(i, b.copy(sets = rows)).copy(restUntil = end)
     }
 }
@@ -175,11 +195,16 @@ data class Logbook(
     val custom: List<Exercise> = emptyList(),
     val measurements: List<Measurement> = emptyList(),
     val active: Workout? = null,
-    val settings: Settings = Settings()
+    val settings: Settings = Settings(),
+    val schedule: List<Appointment> = emptyList(),
+    val favorites: Set<String> = emptySet(),
+    val goals: List<ExerciseGoal> = emptyList()
 ) {
     fun exercise(id: String) = builtIns[id] ?: custom.first { it.id == id }
-    fun previous(id: String, before: Long = Long.MAX_VALUE) = history.asSequence()
-        .filter { it.started < before }.flatMap { it.blocks.asSequence() }.firstOrNull { it.exercise == id }
+    fun previous(id: String, before: Long = Long.MAX_VALUE, occurrence: Int = 0) = history.asSequence()
+        .filter { it.started < before }.mapNotNull { session ->
+            session.blocks.asSequence().filter { it.exercise == id }.drop(occurrence).firstOrNull()
+        }.firstOrNull()
     fun volume(workout: Workout) = workout.blocks.sumOf { b ->
         val kind = exercise(b.exercise).kind
         b.completed(settings.warmups).sumOf { it.volume(kind) }
@@ -187,20 +212,17 @@ data class Logbook(
     fun start(plan: Workout?, now: Long, repeat: Boolean = false): Logbook {
         check(active == null)
         val base = plan?.asPlan() ?: Workout("Trening dowolny")
-        val blocks = base.blocks.map { b ->
-            val past = previous(b.exercise)?.sets.orEmpty()
-            b.copy(sets = b.sets.mapIndexed { i, s ->
-                val last = past.getOrNull(i)?.takeIf { it.type == s.type }
-                s.copy(weight = s.weight.ifBlank { last?.weight.orEmpty() },
-                    reps = s.reps.ifBlank { last?.reps.orEmpty() }, done = false)
-            })
+        val blocks = base.blocks.mapIndexed { index, b ->
+            val occurrence = base.blocks.take(index).count { it.exercise == b.exercise }
+            val past = previous(b.exercise, now, occurrence)
+            b.withPrevious(past, fillBlanksOnly = true)
         }
         return copy(active = base.copy(started = now, startZone = ZoneId.systemDefault().id, runningSince = now, blocks = blocks,
             planId = if (repeat) null else plan?.id))
     }
     fun saved(w: Workout, now: Long, updatePlan: Boolean = false, editing: Boolean = false): Logbook {
         val session = w.finished(now).copy(startZone = w.zone().id)
-        require(session.checked > 0 && session.blocks.all { b -> b.sets.all { it.valid(exercise(b.exercise).kind) } })
+        require(session.started > 0 && session.checked > 0 && session.blocks.all { b -> b.sets.all { it.valid(exercise(b.exercise).kind) } })
         return copy(
             active = if (editing) active else null,
             history = (history.filterNot { it.id == w.id } + session).sortedByDescending { it.started },
@@ -210,6 +232,9 @@ data class Logbook(
     }
     fun validate(): Logbook {
         require(version == 1 && settings.goal in 1..14 && settings.rest in 0..3600)
+        validateSchedule()
+        favorites.forEach { exercise(it) }
+        require(goals.distinctBy { it.exercise }.size == goals.size && goals.all { it.valid(exercise(it.exercise).kind) })
         require(custom.all { it.id !in builtIns && it.name.isNotBlank() } && custom.distinctBy { it.id }.size == custom.size)
         val all = plans + history + listOfNotNull(active)
         require(all.distinctBy { it.id }.size == all.size)
@@ -223,9 +248,11 @@ data class Logbook(
             }
         }
         require(history.all { it.checked > 0 && it.checked == it.total && it.started > 0 && it.runningSince == null })
+        require(active == null || active.started > 0)
         require(measurements.distinctBy { it.id }.size == measurements.size)
         require(measurements.all { it.values.isNotEmpty() && it.values.all { (_,v) -> v.isFinite() && v > 0 } })
-        return copy(history = history.sortedByDescending { it.started }, measurements = measurements.sortedByDescending { it.date })
+        return copy(history = history.sortedByDescending { it.started }, measurements = measurements.sortedByDescending { it.date },
+            schedule = schedule.sortedBy { it.epochDay })
     }
 }
 
@@ -258,9 +285,10 @@ fun List<Entry>.bests(kind: Kind): List<Best> {
 fun List<Workout>.entries(id: String, warmups: Boolean) = flatMap { w ->
     w.blocks.filter { it.exercise == id }.flatMap { it.completed(warmups) }
 }
-fun Logbook.records(w: Workout): List<Pair<Exercise, Best>> {
+fun Logbook.records(w: Workout, only: String? = null): List<Pair<Exercise, Best>> {
     val past = history.filter { it.started < w.started && it.id != w.id }
-    return w.blocks.map { it.exercise }.distinct().flatMap { id ->
+    val ids = if (only != null) listOf(only) else w.blocks.map { it.exercise }.distinct()
+    return ids.flatMap { id ->
         val ex = exercise(id)
         val old = past.entries(id, settings.warmups).bests(ex.kind)
         val current = listOf(w).entries(id, settings.warmups).bests(ex.kind)

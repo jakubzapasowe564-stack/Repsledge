@@ -74,15 +74,34 @@ fun Preferences(vm: Journal) {
             ItemRow(Icons.Rounded.Calculate, "Kalkulator talerzy") { popup = "plates" }
         }
         Tiny("Dane na urządzeniu")
-        Panel(pad = 10) {
-            ItemRow(Icons.Rounded.SaveAlt, "Zapisz kopię dziennika", "Plik JSON zawiera również pomiary ciała") {
-                export.launch("Repsledge-${LocalDate.now()}.json")
+        if (vm.inDemo) {
+            Hint("W trybie demo zmiany są tymczasowe. Wróć do swojego dziennika, aby zapisać lub przywrócić kopię.")
+        } else {
+            if (BuildConfig.APPLICATION_ID.endsWith(".experimental")) {
+                Hint("Experimental ma osobny dziennik. Aby skopiować treningi, zapisz kopię w stabilnej aplikacji i przywróć ją tutaj.")
             }
-            ItemRow(Icons.Rounded.Restore, "Przywróć z kopii") { load.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+            Panel(pad = 10) {
+                ItemRow(Icons.Rounded.SaveAlt, "Zapisz kopię dziennika", "Plik zawiera również pomiary ciała") {
+                    export.launch("Repsledge-${BuildConfig.VERSION_NAME}-${LocalDate.now()}.json")
+                }
+                ItemRow(Icons.Rounded.Restore, "Przywróć z kopii") { load.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                if (vm.store.hasPrevious) {
+                    Rule()
+                    ItemRow(Icons.Rounded.History, "Wróć do dziennika sprzed importu", "Jedna lokalna kopia na tym urządzeniu") {
+                        scope.launch {
+                            runCatching { vm.store.previous() }.onSuccess { restore = it }
+                                .onFailure { vm.toast("Nie udało się odczytać poprzedniego dziennika.") }
+                        }
+                    }
+                    ItemRow(Icons.Rounded.DeleteOutline, "Usuń kopię sprzed importu", color = Danger) { popup = "deleteCopy" }
+                }
+            }
+            Hint("Repsledge działa offline. Przed odinstalowaniem aplikacji wykonaj kopię i zachowaj ją w bezpiecznym miejscu.")
         }
-        Hint("Repsledge działa offline. Dane są zapisane lokalnie. Przed odinstalowaniem aplikacji wykonaj kopię i zachowaj ją w bezpiecznym miejscu.")
         Tiny("Aplikacja")
         Panel(pad = 10) {
+            if (!vm.inDemo) ItemRow(Icons.Rounded.Preview, "Wypróbuj na przykładzie",
+                "Sprawdź funkcje na danych demonstracyjnych bez zmiany swojego dziennika.") { vm.toggleDemo() }
             ItemRow(Icons.Rounded.SystemUpdate, "Sprawdź aktualizacje", "Repsledge ${BuildConfig.VERSION_NAME}  ·  GitHub") {
                 popup = "updates"
             }
@@ -90,6 +109,14 @@ fun Preferences(vm: Journal) {
         Hint("Zdjęcia ćwiczeń · Free Exercise DB (yuhonas, domena publiczna)")
     }
     when (popup) {
+        "deleteCopy" -> Confirm("Usunąć kopię sprzed importu?",
+            "Bieżący dziennik i samodzielnie zapisane pliki pozostaną bez zmian.", "Usuń kopię", { popup = "" }) {
+            popup = ""
+            scope.launch {
+                vm.store.forgetPrevious()
+                vm.toast(if (vm.store.hasPrevious) "Nie udało się usunąć kopii." else "Kopia usunięta")
+            }
+        }
         "updates" -> UpdatesDialog { popup = "" }
         "goal" -> Popup("Treningi w tygodniu", { popup = "" }) {
             (1..7).forEach { n -> Chip(n.sessions(), n == settings.goal) { set(settings.copy(goal = n)); popup = "" } }
@@ -97,12 +124,19 @@ fun Preferences(vm: Journal) {
         "rest" -> RestSelector(settings.rest, { popup = "" }) { set(settings.copy(rest = it)); popup = "" }
         "plates" -> PlateDialog("", { popup = "" })
     }
-    restore?.let { backup ->
-        Confirm("Zastąpić dziennik?", "Kopia zawiera ${backup.history.size.sessions()} i ${backup.plans.size.count("plan", "plany", "planów")}. Zastąpi wszystkie bieżące dane, w tym trwający trening.",
+    if (vm.store.restoring) Popup("Zapisywanie zmian", {}) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else restore?.let { backup ->
+        Confirm("Zastąpić dziennik?", "Kopia zawiera ${backup.history.size.sessions()} i ${backup.plans.size.count("plan", "plany", "planów")}. Zastąpi bieżące dane, w tym trwający trening. Zachowamy jedną kopię obecnego dziennika na tym urządzeniu do następnego importu.",
             "Zastąp dane", { restore = null }) {
-            vm.root(Tab.HOME)
-            vm.folder = ""
-            vm.change { backup }
+            restore = null
+            scope.launch {
+                try {
+                    vm.restore(backup)
+                    vm.toast("Przywrócono dziennik")
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { vm.toast("Nie udało się zachować poprzedniego dziennika. Dane pozostały bez zmian.") }
+            }
         }
     }
 }

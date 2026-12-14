@@ -71,7 +71,7 @@ fun Wrapped(vm: Journal) {
     var chosen by rememberSaveable(length) { mutableStateOf((periods.getOrNull(1) ?: periods.first()).toEpochDay()) }
     val selected=periods.indexOf(LocalDate.ofEpochDay(chosen)).coerceAtLeast(0)
     val start=periods[selected]
-    val story=remember(book,start,length,today) { Story(book,start,length,today) }
+    val story=remember(book,start,length,today,vm.inDemo) { Story(book,start,length,today,demo=vm.inDemo) }
     val until=story.until
     var playing by rememberSaveable { mutableStateOf<String?>(null) }
     if(playing!=null && (playing=="demo" || story.sessions.isNotEmpty())) {

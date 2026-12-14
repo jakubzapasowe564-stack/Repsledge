@@ -8,37 +8,94 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import java.time.*
 
-import android.content.Intent
 import androidx.compose.material.icons.automirrored.rounded.EventNote
-import androidx.compose.ui.platform.LocalContext
-import kotlin.math.roundToInt
+
+class HistoryIndex(book: Logbook) {
+    private val fields = buildMap {
+        val descriptions = mutableMapOf<String, String>()
+        for (session in book.history) {
+            val text = listOf(session.name, session.note, session.folder, session.trainingDay().label("EEEE d MMMM yyyy"))
+                .joinToString(" ").searchKey()
+            val movements = session.blocks.map { block ->
+                val exercise = descriptions.getOrPut(block.exercise) {
+                    val ex = book.exercise(block.exercise)
+                    "${ex.name} ${ex.aliases} ${ex.gear.title} ${ex.muscle.title}".searchKey()
+                }
+                if (block.note.isBlank()) exercise else "$exercise ${block.note.searchKey()}"
+            }
+            put(session.id, listOf(text) + movements)
+        }
+    }
+
+    fun matches(session: Workout, query: List<String>) =
+        query.all { word -> fields.getValue(session.id).any { word in it } }
+}
 
 @Composable
 fun History(vm: Journal) {
     val book = vm.data
     val date = vm.selectedDay
-    var month by remember(date) { mutableStateOf((date ?: LocalDate.now()).withDayOfMonth(1)) }
-    val sessions = book.history.filter { date == null || it.trainingDay() == date }
-    Top("Historia") {
-        if (date != null) Link("Pokaż wszystkie") { vm.selectedDay = null }
+    val today = currentTrainingDate()
+    var month by rememberSaveable { mutableStateOf((date ?: today).withDayOfMonth(1)) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    fun stopSearch() { query = ""; searching = false }
+    BackHandler(searching) { stopSearch() }
+    fun moveMonth(offset: Long) {
+        vm.selectedDay = null
+        month = month.plusMonths(offset)
     }
-    LazyColumn(contentPadding = Outer, verticalArrangement = gap) {
-        item {
+    var adding by remember { mutableStateOf(false) }
+    val scheduled = remember(book.schedule, book.history, month) {
+        book.pendingAppointments(month, month.plusMonths(1).minusDays(1)).groupBy { it.day }
+    }
+    val index = if (searching) remember(book.history, book.custom) { HistoryIndex(book) } else null
+    val sessions = remember(book.history, index, query, date) {
+        val words = query.searchKey().split(' ').filter(String::isNotBlank)
+        if (index != null) book.history.filter { index.matches(it, words) }
+        else book.history.filter { date == null || it.trainingDay() == date }
+    }
+    Top("Historia") {
+        if (searching) Link("Zamknij", Icons.Rounded.Close) { stopSearch() }
+        else {
+            if (date != null) Link("Wszystkie") { vm.selectedDay = null }
+            if (book.history.isNotEmpty()) IconTap(Icons.Rounded.Search, "Szukaj treningu") { searching = true }
+            IconTap(Icons.Rounded.CalendarMonth, "Plan tygodnia") { vm.open(Page.Week(date ?: today)) }
+        }
+    }
+    if (adding) PlanDateDialog(vm, date ?: today, close = { adding = false }) {
+        month = it.withDayOfMonth(1)
+        vm.selectedDay = it
+    }
+    if (searching) {
+        Input(query, "Trening, ćwiczenie lub notatka", Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+            .focusRequester(focus), icon = Icons.Rounded.Search) { query = it }
+        LaunchedEffect(Unit) { if (query.isBlank()) focus.requestFocus() }
+    }
+    val scroll = rememberSaveable(searching, query, saver = LazyListState.Saver) { LazyListState() }
+    LazyColumn(contentPadding = Outer, verticalArrangement = gap, state = scroll) {
+        if (!searching) item {
             Panel(pad = 12) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTap(Icons.Rounded.ChevronLeft, "Poprzedni miesiąc") {
-                        month = month.minusMonths(1)
+                        moveMonth(-1)
                     }
                     Label(month.monthName(), Modifier.weight(1f), 18, weight = FontWeight.Bold, align = TextAlign.Center)
-                    IconTap(Icons.Rounded.ChevronRight, "Następny miesiąc") { month = month.plusMonths(1) }
+                    IconTap(Icons.Rounded.ChevronRight, "Następny miesiąc") { moveMonth(1) }
                 }
                 Row(Modifier.padding(vertical = 7.dp)) { days.forEach {
                     Label(it, Modifier.weight(1f), 12, Muted, align = TextAlign.Center)
@@ -53,25 +110,65 @@ fun History(vm: Journal) {
                                 if (current.month == month.month) {
                                     val training = current in logged
                                     val selected = current == date
+                                    val planned = current in scheduled
                                     Box(Modifier.size(37.dp).clip(CircleShape)
                                         .background(if (training) Lime else if (selected) Surface2 else Color.Transparent)
-                                        .then(if (selected) Modifier.border(2.dp, Paper, CircleShape) else Modifier)
+                                        .then(when {
+                                            selected -> Modifier.border(2.dp, Paper, CircleShape)
+                                            planned -> Modifier.border(1.dp, if (current < today) Muted else Lime, CircleShape)
+                                            else -> Modifier
+                                        })
+                                        .semantics { contentDescription = current.label("d MMMM") +
+                                            if (planned) ", zaplanowano trening" else "" }
                                         .clickable { vm.selectedDay = if (selected) null else current },
                                         contentAlignment = Alignment.Center) {
                                         Label(current.dayOfMonth.toString(), size = 14, weight = FontWeight.Medium,
-                                            color = if (training) Ink else if (current == LocalDate.now()) Lime else Paper)
+                                            color = if (training) Ink else if (current == today) Lime else Paper)
+                                        if (planned && training) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp)
+                                            .size(4.dp).background(Ink, CircleShape))
                                     }
                                 }
                             }
                         }
                     }
                 }
+                if (scheduled.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(11.dp).background(Lime, CircleShape))
+                    Hint("  Wykonane     ")
+                    Box(Modifier.size(11.dp).border(1.dp, Lime, CircleShape))
+                    Hint("  Zaplanowane")
+                }
             }
         }
-        item { Heading(date?.label("d MMMM yyyy") ?: "Wszystkie treningi", size = 20) }
-        if (sessions.isEmpty()) item {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (searching) Tiny("Cała historia · ${sessions.size.sessions()}", Modifier.padding(top = 8.dp))
+                else {
+                    Heading(date?.label("d MMMM yyyy") ?: "Wszystkie treningi", Modifier.weight(1f), 20)
+                    if (date != null && date >= today) Link("Zaplanuj", Icons.Rounded.Add) { adding = true }
+                }
+            }
+        }
+        val appointments = if (searching) emptyList() else scheduled[date].orEmpty()
+        items(appointments) { item ->
+            key(item) {
+                Panel(pad = 10) {
+                    ScheduledRow(vm, item, today) { newDate ->
+                        month = newDate.withDayOfMonth(1)
+                        vm.selectedDay = newDate
+                    }
+                }
+            }
+        }
+        if (sessions.isEmpty() && searching) item {
+            Empty(Icons.Rounded.SearchOff, "Brak wyników", "Spróbuj innej nazwy lub fragmentu notatki.") {
+                Link("Wyczyść wyszukiwanie") { query = "" }
+            }
+        } else if (sessions.isEmpty() && appointments.isEmpty()) item {
             Empty(Icons.AutoMirrored.Rounded.EventNote, if (date == null) "Brak treningów" else "Dzień bez treningu",
-                "Zapisane sesje pojawią się w kalendarzu.") {
+                if (date != null && date >= today) "Możesz zaplanować trening na ten dzień."
+                else "Zapisane sesje pojawią się w kalendarzu.") {
                 if (date == null) Link("Przejdź do treningu") { vm.root(Tab.HOME) }
                 else Link("Pokaż wszystkie treningi") { vm.selectedDay = null }
             }
@@ -83,8 +180,7 @@ fun History(vm: Journal) {
                     Heading(w.name, Modifier.weight(1f).padding(vertical = 6.dp), 19)
                     Symbol(Icons.Rounded.ChevronRight, color = Muted)
                 }
-                StatRow("Czas" to w.seconds.duration(), "Objętość" to "${book.volume(w).roundToInt()} kg",
-                    "Serie" to w.checked.toString())
+                StatRow(*book.workoutStats(w, rounded = true))
                 Rule()
                 Hint(w.blocks.joinToString { book.exercise(it.exercise).name })
             }
@@ -94,31 +190,17 @@ fun History(vm: Journal) {
 
 fun Workout.dateText() = localStart().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy · HH:mm", polish))
 
-fun Logbook.shareText(w: Workout) = buildString {
-    appendLine("${w.name}  ·  ${w.dateText()}")
-    appendLine("${w.seconds.duration()}  ·  ${volume(w).label()} kg  ·  ${w.checked.sets()}")
-    if (w.note.isNotBlank()) appendLine(w.note)
-    w.blocks.forEach { block ->
-        val ex = exercise(block.exercise)
-        appendLine("\n${ex.name}")
-        block.sets.forEach { set ->
-            appendLine(set.summary(ex.kind) + if (set.type == SetType.NORMAL) "" else " (${set.type.title})")
-        }
-    }
-    appendLine("\nRepsledge")
-}
-
 @Composable
 fun SessionInfo(vm: Journal, w: Workout, saved: Boolean) {
     val book = vm.data
-    val context = LocalContext.current
     var delete by remember { mutableStateOf(false) }
     val records = remember(w, book.history, book.settings.warmups) { book.records(w) }
+    val achieved = remember(w, book.history, book.goals) {
+        book.goals.filter { goal -> goal.achievedIn(w, book.exercise(goal.exercise).kind) }
+            .map(book::progressFor).filter { it.achieved?.id == w.id }
+    }
     Top(if (saved) "Trening zapisany" else "Szczegóły treningu", vm::back) {
-        IconTap(Icons.Rounded.Share, "Udostępnij") {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, book.shareText(w))
-            context.startActivity(Intent.createChooser(send, "Udostępnij trening"))
-        }
+        IconTap(Icons.Rounded.Share, "Udostępnij") { vm.open(Page.Share(w.id)) }
         if (saved) IconTap(Icons.Rounded.Check, "Gotowe", Lime) { vm.root(Tab.HOME) }
     }
     LazyColumn(contentPadding = Outer, verticalArrangement = gap) {
@@ -132,8 +214,25 @@ fun SessionInfo(vm: Journal, w: Workout, saved: Boolean) {
                 Heading(w.name, Modifier.padding(vertical = 6.dp), 23)
                 if (w.note.isNotBlank()) Label(w.note, size = 14, color = Muted)
                 Rule()
-                StatRow("Czas" to w.seconds.duration(), "Objętość" to "${book.volume(w).label()} kg",
-                    "Serie" to w.checked.toString())
+                StatRow(*book.workoutStats(w))
+                if (saved) {
+                    Spacer(Modifier.height(12.dp))
+                    Action("Karta treningu", Modifier.fillMaxWidth(), Icons.Rounded.Share, secondary = true,
+                        small = true) { vm.open(Page.Share(w.id)) }
+                }
+            }
+        }
+        if (achieved.isNotEmpty()) item {
+            Panel(click = { vm.open(Page.Goals) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
+                    Symbol(Icons.Rounded.TrackChanges, color = Lime)
+                    Heading(if (achieved.size == 1) "Cel osiągnięty" else "Osiągnięte cele", size = 19)
+                }
+                achieved.forEach { goal ->
+                    Spacer(Modifier.height(9.dp))
+                    Label(goal.exercise.name)
+                    Label(goal.title, color = Lime, weight = FontWeight.Bold)
+                }
             }
         }
         if (records.isNotEmpty()) item {
