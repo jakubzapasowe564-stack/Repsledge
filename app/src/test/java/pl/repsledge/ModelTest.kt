@@ -39,7 +39,7 @@ class ModelTest {
 
     @Test fun catalogueAndPlansResolve() {
         assertEquals(builtIns.keys,photoPacks.keys + diagrams.keys)
-        assertEquals(184, builtIns.size)
+        assertEquals(192, builtIns.size)
         assertTrue(builtIns.values.all { it.tip.isNotEmpty() })
         assertEquals("sciaganie drazka", "Ściąganie drążka".searchKey())
         val book = Logbook().validate()

@@ -19,12 +19,12 @@ import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToInt
 
 @Composable
-fun DateLink(millis: Long, change: (Long) -> Unit) {
+fun DateLink(millis: Long, zone: ZoneId = ZoneId.systemDefault(), change: (Long) -> Unit) {
     val context = LocalContext.current
-    val date = millis.localTime()
+    val date = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone)
     Link(date.toLocalDate().label("d MMM yyyy"), Icons.Rounded.CalendarMonth) {
         DatePickerDialog(context, { _, y, m, d ->
-            change(date.with(LocalDate.of(y,m+1,d)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+            change(date.with(LocalDate.of(y,m+1,d)).atZone(zone).toInstant().toEpochMilli())
         }, date.year, date.monthValue-1, date.dayOfMonth).apply { datePicker.maxDate = timestamp() }.show()
     }
 }
@@ -50,11 +50,11 @@ fun FinishPopup(vm: Journal, w: Workout, close: () -> Unit) {
         Input(name, "Nazwa treningu") { name = it }
         Input(note, "Notatka do treningu", multi = true) { note = it }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = gap) {
-            DateLink(date) { date = it }
-            val time = date.localTime()
+            DateLink(date, w.zone()) { date = it }
+            val time = LocalDateTime.ofInstant(Instant.ofEpochMilli(date), w.zone())
             Link(time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), Icons.Rounded.Schedule) {
                 TimePickerDialog(context, { _, h, m ->
-                    date = time.withHour(h).withMinute(m).withSecond(0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    date = time.withHour(h).withMinute(m).withSecond(0).atZone(w.zone()).toInstant().toEpochMilli()
                 }, time.hour, time.minute, true).show()
             }
         }

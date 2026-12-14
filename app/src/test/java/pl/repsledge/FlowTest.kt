@@ -136,6 +136,38 @@ class FlowTest {
         ui.onAllNodesWithText("82,3 kg").assertCountEquals(2)
     }
 
+    @Test fun updateFromSettings() {
+        awaitHome()
+        icon("Ustawienia")
+        val action = ui.onNodeWithText("Sprawdź aktualizacje")
+        action.performScrollTo()
+        capture("updateSettings")
+        if (System.getenv("REPSLEDGE_CHECK_LIVE") == "1") {
+            action.performClick()
+            ui.waitUntil(20000) {
+                ui.onAllNodesWithText("Otwórz wydania na GitHubie").fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithText("Nie udało się sprawdzić aktualizacji.").assertDoesNotExist()
+            icon("Zamknij")
+        }
+    }
+
+    @Test fun commonMovementsHaveBothPhotos() {
+        awaitHome()
+        tap("Ćwiczenia")
+        for ((query, id) in listOf("klasyczne rozpietki" to "pec", "rozpietki na plaskiej" to "fly", "wyciskanie na triceps siedząc" to "ex209",
+            "triceps podchwytem" to "ex599")) {
+            ui.onNodeWithContentDescription("Szukaj ćwiczenia").performTextReplacement(query)
+            val name = builtIns.getValue(id).name
+            tap(name)
+            ui.waitUntil(10000) { ui.onAllNodesWithContentDescription("$name · 1").fetchSemanticsNodes().isNotEmpty() }
+            icon("Obie pozycje")
+            ui.onNodeWithContentDescription("$name · 2").assertExists()
+            capture(id)
+            icon("Wróć")
+        }
+    }
+
     @Test fun activeSessionSurvivesDiskRoundTrip() {
         awaitHome()
         val path = File(ui.activity.cacheDir, uid()).apply { mkdirs() }
@@ -163,6 +195,76 @@ class FlowTest {
         icon("Obie pozycje")
         ui.onNodeWithContentDescription("Wyciskanie sztangi leżąc · 2").assertExists()
         capture("demo")
+    }
+
+    @Test fun wrappedDemoDoesNotChangeHistory() {
+        awaitHome()
+        tap("Postępy")
+        icon("Otwórz Wrapped")
+        ui.onNodeWithText("Miesiąc").assertDoesNotExist()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithText("Obejrzyj demo").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(300)
+            capture("storyPlayer")
+            ui.onNodeWithContentDescription("Pauza").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(5000)
+            ui.onNodeWithText("Prolog").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Wznów").assertExists()
+            ui.onNodeWithContentDescription("Repsledge Wrapped · DEMO", substring=true).performTouchInput { click() }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(200)
+            ui.onNodeWithText("Pierwszy i ostatni trening").assertExists()
+            icon("Zamknij relację")
+            ui.mainClock.advanceTimeBy(100)
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.runOnIdle {
+            check(androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java].data.history.isEmpty())
+        }
+    }
+
+    @Test fun archivedHalfAndYearOpenRealHistory() {
+        awaitHome()
+        val year = java.time.LocalDate.now().year - 1
+        val first = java.time.LocalDate.of(year,1,1)
+        val sample = sampleStory(PeriodLength.YEAR).sessions.mapIndexed { i,w ->
+            w.copy(started=first.plusDays(i*2L).atTime(18,30).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+        }
+        ui.runOnIdle {
+            val vm=androidx.lifecycle.ViewModelProvider(ui.activity)[Journal::class.java]
+            vm.change { it.copy(history=sample.reversed()) }
+        }
+        tap("Postępy")
+        icon("Otwórz Wrapped")
+        ui.onNodeWithText("Lipiec – grudzień $year").assertExists()
+        icon("Starsza relacja")
+        ui.onNodeWithText("Styczeń – czerwiec $year").assertExists()
+        tap("Rok")
+        ui.onNodeWithText(year.toString()).assertExists()
+        ui.mainClock.autoAdvance=false
+        try {
+            fun advance(ms:Long) { ui.waitForIdle(); ui.mainClock.advanceTimeBy(ms) }
+            ui.onNodeWithText("Odtwórz relację").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            advance(300)
+            ui.onNodeWithText("DEMO",substring=true).assertDoesNotExist()
+            ui.onNodeWithText(year.toString()).assertExists()
+            for (i in 1..7) {
+                ui.onNodeWithText("REPSLEDGE WRAPPED  /  $i·8").assertExists()
+                ui.onNodeWithTag("wrappedScene")
+                    .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                advance(200)
+            }
+            advance(8000)
+            ui.onNodeWithText("Obejrzyj ponownie").assertExists()
+            capture("yearFinal")
+            ui.onNodeWithText("Obejrzyj ponownie").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            advance(100)
+            ui.onNodeWithText("REPSLEDGE WRAPPED  /  1·8").assertExists()
+            advance(47000)
+            ui.onNodeWithText("Obejrzyj ponownie").assertExists()
+        } finally { ui.mainClock.autoAdvance=true }
     }
 
     @Test fun analysisWithMultipleWorkouts() {

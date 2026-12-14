@@ -5,8 +5,41 @@ import pl.repsledge.Kind.*
 import pl.repsledge.Muscle.*
 import java.text.Normalizer
 
+private val accentMarks = Regex("\\p{M}")
+private val separators = Regex("[^\\p{L}\\p{N}]+")
 fun String.searchKey(): String = Normalizer.normalize(lowercase().replace('ł','l'), Normalizer.Form.NFD)
-    .replace(Regex("\\p{M}"), "")
+    .replace(accentMarks, "").replace(separators, " ").trim()
+
+private val commonNames = mapOf(
+    "pec" to listOf("rozpiętki", "rozpiętki klasyczne", "klasyczne rozpiętki", "rozpiętki na maszynie",
+        "rozpiętki na maszynie (pec deck)", "rozpiętki na maszynie (butterfly / pec deck)", "pec deck", "butterfly", "motylek"),
+    "fly" to listOf("rozpiętki z hantlami", "rozpiętki na płaskiej", "rozpiętki z hantlami na płaskiej ławce")
+).flatMap { (id, names) -> names.map { it.searchKey() to id } }.toMap()
+
+fun List<Exercise>.hasExerciseName(name: String): Boolean {
+    val key = name.searchKey()
+    return any { it.id == commonNames[key] || it.name.searchKey() == key }
+}
+
+// Preserve the existing recent-first order within each relevance group.
+fun List<Exercise>.searchExercises(search: String): List<Exercise> {
+    val query = search.searchKey()
+    if (query.isBlank()) return this
+    val words = query.split(' ')
+    return mapNotNull { ex ->
+        val name = ex.name.searchKey()
+        val full = "$name ${ex.aliases} ${ex.muscle.title} ${ex.gear.title}".searchKey()
+        val rank = when {
+            name == query -> 0
+            ex.id == commonNames[query] -> 1
+            name.startsWith(query) -> 2
+            words.all { it in name } -> 3
+            words.all { it in full } -> 4
+            else -> return@mapNotNull null
+        }
+        rank to ex
+    }.sortedBy { it.first }.map { it.second }
+}
 
 val builtIns: Map<String, Exercise> = buildList {
     fun group(muscle: Muscle, vararg items: String) {
@@ -26,9 +59,9 @@ val builtIns: Map<String, Exercise> = buildList {
         "incline|Wyciskanie hantli na skosie dodatnim|DB|Na ławce skośnej wyciśnij hantle znad górnej części klatki.~incline press Wyciskanie hantli na skosie",
         "incbar|Wyciskanie sztangi na skosie dodatnim|BAR|Opuść gryf w kierunku górnej części klatki i wyciśnij go.~incline barbell Wyciskanie sztangi na skosie",
         "decline|Wyciskanie sztangi na skosie ujemnym|BAR|Na ławce z ujemnym skosem prowadź gryf nad dolną częścią klatki.~Wyciskanie na skosie ujemnym",
-        "fly|Rozpiętki z hantlami|DB|Rozłóż ręce szeroko z lekko ugiętymi łokciami i zbliż hantle po łuku.~flyes",
+        "fly|Rozpiętki z hantlami na ławce poziomej|DB|Połóż się na płaskiej ławce z hantlami nad klatką. Lekko ugnij łokcie i utrzymuj ten kąt. Opuść hantle po łuku na boki, a potem zbliż je nad mostkiem.~na płaskiej ławce płaska leżąc hantle hantelki dumbbell fly flyes flat bench chest fly",
         "crossover|Rozpiętki na bramie|CABLE|Połącz uchwyty przed klatką, zachowując kąt w łokciach.~cable fly crossover",
-        "pec|Rozpiętki na maszynie (pec deck)|MACHINE|Zbliż ramiona maszyny przed mostkiem.~pec deck butterfly Rozpiętki na maszynie",
+        "pec|Rozpiętki klasyczne na maszynie (pec deck)|MACHINE|Usiądź plecami do oparcia. Chwyć pionowe uchwyty na wysokości klatki piersiowej. Z lekko ugiętymi łokciami zbliż dłonie przed mostkiem. Powoli wróć do pozycji z otwartymi ramionami.~klasyczne rozpiętki na maszynie peck deck peckdeck pecdeck butterfly motylek maszyna siedząc pionowe uchwyty chest fly machine",
         "chestpress|Wyciskanie na maszynie siedząc|MACHINE|Oprzyj plecy i odepchnij uchwyty od klatki.~chest press Wyciskanie na maszynie",
         "pushup|Pompki|BODY|Opuść klatkę między dłonie i odepchnij się od podłoża.~push up",
         "kneepush|Pompki na kolanach|BODY|Utrzymuj linię od kolan do barków i zegnij łokcie.",
@@ -41,7 +74,7 @@ val builtIns: Map<String, Exercise> = buildList {
         "wpull|Podciąganie z obciążeniem|OTHER|Podciągnij się na drążku. Wpisz tylko dodatkowy ciężar.~weighted pull up",
         "lat|Ściąganie drążka wyciągu górnego nachwytem|CABLE|Ściągnij drążek do górnej części klatki, kierując łokcie w dół.~lat pulldown Ściąganie drążka wyciągu",
         "vlat|Ściąganie drążka V do klatki chwytem neutralnym|CABLE|Przyciągnij wąski uchwyt wyciągu górnego do klatki.~Ściąganie uchwytu neutralnie",
-        "row|Wiosłowanie sztangą w opadzie tułowia|BAR|W opadzie tułowia przyciągaj sztangę do brzucha.~barbell row Wiosłowanie sztangą",
+        "row|Wiosłowanie sztangą nachwytem w opadzie tułowia|BAR|Chwyć sztangę nachwytem. W opadzie tułowia przyciągaj gryf do brzucha.~barbell row Wiosłowanie sztangą",
         "dbrow|Wiosłowanie hantlem jednorącz|DB|Oprzyj jedną dłoń na ławce i prowadź drugi łokieć do biodra.~dumbbell row Wiosłowanie hantlem",
         "seated|Wiosłowanie na wyciągu dolnym siedząc|CABLE|Przyciągnij uchwyt do tułowia i powoli wyprostuj ramiona.~seated cable row Wiosłowanie na wyciągu",
         "mrow|Wiosłowanie na maszynie|MACHINE|Oprzyj klatkę o poduszkę i cofnij łokcie.",
@@ -55,7 +88,7 @@ val builtIns: Map<String, Exercise> = buildList {
         "ohp|Wyciskanie żołnierskie sztangi|BAR|W pozycji stojącej wyciśnij sztangę znad klatki nad głowę.~overhead press ohp Wyciskanie żołnierskie",
         "shoulder|Wyciskanie hantli nad głowę siedząc|DB|Zacznij z hantlami przy barkach, unieś je nad głowę.~shoulder press Wyciskanie hantli siedząc",
         "arnold|Wyciskanie Arnolda (arnoldki)|DB|Obróć nadgarstki w trakcie wyciskania hantli nad głowę.~arnold press Arnoldki",
-        "lateral|Unoszenie hantli bokiem|DB|Unieś lekko ugięte ramiona na boki do wysokości barków.~lateral raise",
+        "lateral|Unoszenie hantli bokiem stojąc|DB|Unieś lekko ugięte ramiona na boki do wysokości barków.~lateral raise",
         "cablelat|Unoszenie ramienia bokiem na wyciągu|CABLE|Pociągnij dolny uchwyt na bok, prowadząc łokieć w górę.~Unoszenie ramienia na wyciągu",
         "front|Unoszenie hantli w przód|DB|Unieś hantle przed sobą do wysokości ramion.",
         "face|Przyciąganie liny do twarzy|CABLE|Cofnij łokcie szeroko i rozdziel końce liny przy twarzy.~face pull",
@@ -66,7 +99,7 @@ val builtIns: Map<String, Exercise> = buildList {
     )
     group(BICEPS,
         "curl|Uginanie ramion ze sztangą|BAR|Ugnij łokcie, utrzymując ramiona przy tułowiu.~barbell curl",
-        "dbcurl|Uginanie ramion z hantlami|DB|Unoś hantle do barków, obracając dłonie do siebie.~biceps curl",
+        "dbcurl|Uginanie ramion z hantlami stojąc|DB|Unoś hantle do barków, obracając dłonie do siebie.~biceps curl",
         "hammer|Uginanie młotkowe z hantlami|DB|Utrzymuj dłonie skierowane do siebie przez cały ruch.~hammer curl Uginanie młotkowe",
         "ez|Uginanie ze sztangą łamaną|BAR|Chwyć zagięte odcinki gryfu i zegnij łokcie.~ez curl",
         "preacher|Uginanie przedramion na maszynie z modlitewnikiem|MACHINE|Oprzyj ramiona na poduszce i unieś uchwyty.~preacher curl Uginanie na modlitewniku",
@@ -136,7 +169,7 @@ val builtIns: Map<String, Exercise> = buildList {
         "climb|Bieg w podporze|BODY|Naprzemiennie przyciągaj kolana do klatki w podporze.~mountain climbers|TIME"
     )
     group(FULL,
-        "swing|Wymachy kettlebell|KB|Przenieś odważnik między nogami i nadaj mu ruch wyprostem bioder.~swing",
+        "swing|Wymachy kettlebell oburącz|KB|Chwyć odważnik oburącz. Przenieś go między nogami i nadaj mu ruch wyprostem bioder.~swing",
         "burpee|Burpees|BODY|Z podporu przejdź do przysiadu i wyskoku.~padnij powstań",
         "farmer|Spacer farmera|DB|Idź z ciężarem w każdej dłoni. Zmierz czas przejścia.~farmer walk|TIME",
         "clean|Zarzut sztangi|BAR|Przenieś sztangę z podłogi na przednią część barków.~power clean",
@@ -155,6 +188,10 @@ val builtIns: Map<String, Exercise> = buildList {
         "stairs|Wchodzenie po schodach na maszynie|MACHINE|Zapisz czas wchodzenia na schody.~Schody|TIME"
     )
     group(CHEST,
+        "ex200|Rozpiętki z hantlami na skosie ujemnym|DB|Połóż się na ławce głową w dół i ustabilizuj nogi. Rozłóż hantle po łuku, a następnie złącz je nad mostkiem.~Decline Dumbbell Flyes skos ujemny",
+        "ex341|Rozpiętki na bramie na skosie dodatnim|CABLE|Oprzyj plecy o ławkę skośną między wyciągami. Zbliż uchwyty nad górną częścią klatki i wróć po tym samym łuku.~Incline Cable Flye linki wyciąg ławka",
+        "ex435|Rozpiętki na bramie od dołu|CABLE|Stań między dolnymi wyciągami. Zbliż dłonie przed klatką, prowadząc uchwyty po łuku w górę. Powoli opuść ramiona.~Low Cable Crossover dół góra linki wyciąg dolny",
+        "ex425|Wyciskanie na maszynie na skosie dodatnim|MACHINE|Oprzyj plecy o skośną ławkę. Wypchnij uchwyty od górnej części klatki do przodu i w górę, potem powoli je cofnij.~Leverage Incline Chest Press hammer skos dodatni",
         "ex224|Wyciskanie hantli chwytem neutralnym|DB|Trzymaj dłonie skierowane do siebie i wyciśnij hantle nad klatkę.~Dumbbell Bench Press with Neutral Grip",
         "ex227|Wyciskanie hantli leżąc na podłodze|DB|Opuść ramiona do podłogi i wyciśnij hantle.~Dumbbell Floor Press",
         "ex278|Wyciskanie sztangi leżąc na podłodze|BAR|Zatrzymaj ramiona na podłodze przed wyciśnięciem gryfu.~Floor Press",
@@ -201,7 +238,11 @@ val builtIns: Map<String, Exercise> = buildList {
     )
     group(TRICEPS,
         "ex71|Pompki w podporze tyłem na ławce|BODY|Oprzyj dłonie za sobą na ławce i zegnij łokcie.~Bench Dips",
-        "ex209|Pompki na maszynie siedząc|MACHINE|Dociśnij uchwyty w dół przez wyprost łokci.~Dip Machine",
+        "ex209|Wyciskanie na triceps siedząc na maszynie|MACHINE|Usiądź stabilnie i chwyć uchwyty po bokach. Trzymaj łokcie blisko tułowia. Dociśnij uchwyty w dół, prostując łokcie. Powoli wróć do pozycji początkowej.~Pompki na maszynie siedząc dipy na maszynie seated dip machine triceps press tricep press down dociskanie uchwytów w dół wypychanie w dół wyciskanie w dół maszyna siedząco tricepsa siedzać",
+        "ex467|Prostowanie przedramion na maszynie z podparciem ramion|MACHINE|Usiądź z ramionami na poduszkach. Wyprostuj łokcie, prowadząc uchwyty do przodu. Powoli ugnij łokcie bez odrywania ramion.~Machine Triceps Extension triceps na modlitewniku siedząc",
+        "ex123|Prostowanie przedramienia jednorącz na wyciągu górnym|CABLE|Złap pojedynczy uchwyt podchwytem. Trzymając łokieć przy boku, wyprostuj przedramię w dół. Powoli wróć.~Cable One Arm Tricep Extension triceps wyciąg linka jedną ręką",
+        "ex599|Prostowanie przedramion na wyciągu podchwytem|CABLE|Złap drążek podchwytem, ustaw łokcie przy bokach i wyprostuj przedramiona w dół. Kontroluj powrót drążka.~Reverse Grip Triceps Pushdown podchwyt",
+        "ex711|Wyciskanie wąsko na maszynie Smitha|MACHINE|Połóż się na ławce. Złap gryf mniej więcej na szerokość barków. Opuść go do klatki z łokciami blisko tułowia i wyciśnij w górę.~Smith Machine Close Grip Bench Press wąski chwyt triceps",
         "ex127|Prostowanie przedramion nad głową z liną|CABLE|Ustaw się tyłem do wyciągu i wyprostuj łokcie nad głową.~Cable Rope Overhead Triceps Extension",
         "ex835|Prostowanie przedramienia z hantlem w opadzie|DB|Zatrzymaj ramię przy tułowiu i wyprostuj łokieć.~Tricep Dumbbell Kickback",
         "ex449|Wyciskanie francuskie hantli leżąc|DB|Opuść hantle po bokach głowy i wyprostuj łokcie.~Lying Dumbbell Tricep Extension",
@@ -256,6 +297,9 @@ val builtIns: Map<String, Exercise> = buildList {
         "ex821|Pływanie stylem grzbietowym|OTHER|Zapisz czas i dystans przepłynięty na plecach.~Swimming, Backstroke|CARDIO",
         "ex822|Pływanie stylem klasycznym|OTHER|Zapisz dystans i czas pływania żabką.~Swimming, Breaststroke|CARDIO"
     )
+}.also { entries ->
+    check(entries.distinctBy { it.id }.size == entries.size) { "Powtórzony identyfikator ćwiczenia" }
+    check(entries.distinctBy { it.name.searchKey() }.size == entries.size) { "Powtórzona nazwa ćwiczenia" }
 }.associateBy { it.id }
 
 fun starterPlans(): List<Workout> {

@@ -42,13 +42,10 @@ fun Library(vm: Journal, picker: Page.Pick?) {
         (book.custom + builtIns.values).sortedWith(compareBy({ recent[it.id] ?: Int.MAX_VALUE }, { it.name.searchKey() }))
     }
     val filtered = remember(all, search, muscle, gear, mine) {
-        val query = search.searchKey().trim().split(' ')
         all.filter { ex ->
             (muscle == null || ex.muscle == muscle) && (gear == null || ex.gear == gear) &&
-                (!mine || ex.id !in builtIns) && query.all {
-                    it in "${ex.name} ${ex.aliases} ${ex.muscle.title} ${ex.gear.title}".searchKey()
-                }
-        }
+                (!mine || ex.id !in builtIns)
+        }.searchExercises(search)
     }
     Top(when { picker == null -> "Ćwiczenia"; picker.replace != null -> "Zamień ćwiczenie"; else -> "Dodaj ćwiczenia" },
         if (picker == null) null else vm::back) {
@@ -126,7 +123,7 @@ private fun CustomDialog(initial: String, all: List<Exercise>, close: () -> Unit
     var gear by remember { mutableStateOf(Gear.BAR) }
     var kind by remember { mutableStateOf(Kind.LOAD) }
     var note by remember { mutableStateOf("") }
-    val duplicate = all.any { it.name.equals(name.trim(), true) }
+    val duplicate = all.hasExerciseName(name)
     Popup("Własne ćwiczenie", close) {
         Input(name, "Nazwa ćwiczenia") { name = it }
         if (duplicate) Label("Ta nazwa jest już w bibliotece.", color = Danger)
@@ -143,7 +140,7 @@ private fun CustomDialog(initial: String, all: List<Exercise>, close: () -> Unit
             }
         }
         Input(note, "Opis (opcjonalnie)", multi = true) { note = it }
-        Action("Utwórz ćwiczenie", modifier = Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !duplicate) {
+        Action("Utwórz ćwiczenie", modifier = Modifier.fillMaxWidth(), enabled = name.searchKey().isNotBlank() && !duplicate) {
             create(Exercise(uid(), name.trim(), muscle, gear, kind, note))
         }
     }
@@ -193,7 +190,7 @@ fun ExerciseInfo(vm: Journal, ex: Exercise) {
                 Options(best.map { it.name }, best[metric].name) { name -> metric = best.indexOfFirst { it.name == name } }
                 val data = history.asReversed().mapNotNull { w ->
                     listOf(w).entries(ex.id, book.settings.warmups).bests(ex.kind).getOrNull(metric)
-                        ?.let { w.started.day().label("dd.MM") to it.value }
+                        ?.let { w.trainingDay().label("dd.MM") to it.value }
                 }
                 Trend(data, best[metric].unit)
             }
@@ -202,7 +199,7 @@ fun ExerciseInfo(vm: Journal, ex: Exercise) {
         if (history.isEmpty()) item { Hint("Tutaj zobaczysz swoje wyniki po zapisaniu treningu.") }
         items(history, key = { it.id }) { w ->
             Panel(click = { vm.open(Page.Session(w.id)) }) {
-                Hint(w.started.day().label("d MMMM yyyy"))
+                Hint(w.trainingDay().label("d MMMM yyyy"))
                 Heading(w.name, size = 18)
                 Rule()
                 listOf(w).entries(ex.id, true).forEach { Label(it.summary(ex.kind)) }

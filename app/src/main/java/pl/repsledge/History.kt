@@ -26,7 +26,7 @@ fun History(vm: Journal) {
     val book = vm.data
     val date = vm.selectedDay
     var month by remember(date) { mutableStateOf((date ?: LocalDate.now()).withDayOfMonth(1)) }
-    val sessions = book.history.filter { date == null || it.started.day() == date }
+    val sessions = book.history.filter { date == null || it.trainingDay() == date }
     Top("Historia") {
         if (date != null) Link("Pokaż wszystkie") { vm.selectedDay = null }
     }
@@ -44,7 +44,7 @@ fun History(vm: Journal) {
                     Label(it, Modifier.weight(1f), 12, Muted, align = TextAlign.Center)
                 } }
                 val offset = month.dayOfWeek.value - 1
-                val logged = book.history.map { it.started.day() }.toSet()
+                val logged = book.history.map { it.trainingDay() }.toSet()
                 repeat((month.lengthOfMonth() + offset + 6) / 7) { row ->
                     Row {
                         repeat(7) { weekday ->
@@ -92,7 +92,7 @@ fun History(vm: Journal) {
     }
 }
 
-fun Workout.dateText() = started.localTime().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy · HH:mm", polish))
+fun Workout.dateText() = localStart().format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy · HH:mm", polish))
 
 fun Logbook.shareText(w: Workout) = buildString {
     appendLine("${w.name}  ·  ${w.dateText()}")

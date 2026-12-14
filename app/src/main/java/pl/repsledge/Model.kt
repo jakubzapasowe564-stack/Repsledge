@@ -102,8 +102,13 @@ data class Workout(
     val started: Long = 0,
     val seconds: Int = 0,
     val runningSince: Long? = null,
-    val restUntil: Long = 0
+    val restUntil: Long = 0,
+    // Older backups only recorded the instant. New workouts keep their original local calendar date.
+    val startZone: String? = null
 ) {
+    fun zone(): ZoneId = startZone?.let { ZoneId.of(it) } ?: ZoneId.systemDefault()
+    fun localStart(): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(started), zone())
+    fun trainingDay(): LocalDate = localStart().toLocalDate()
     val total get() = blocks.sumOf { it.sets.size }
     val checked get() = blocks.sumOf { it.sets.count(Entry::done) }
     fun elapsed(now: Long) = (seconds + (runningSince?.let { ((now - it) / 1000).coerceAtLeast(0) } ?: 0))
@@ -190,11 +195,11 @@ data class Logbook(
                     reps = s.reps.ifBlank { last?.reps.orEmpty() }, done = false)
             })
         }
-        return copy(active = base.copy(started = now, runningSince = now, blocks = blocks,
+        return copy(active = base.copy(started = now, startZone = ZoneId.systemDefault().id, runningSince = now, blocks = blocks,
             planId = if (repeat) null else plan?.id))
     }
     fun saved(w: Workout, now: Long, updatePlan: Boolean = false, editing: Boolean = false): Logbook {
-        val session = w.finished(now)
+        val session = w.finished(now).copy(startZone = w.zone().id)
         require(session.checked > 0 && session.blocks.all { b -> b.sets.all { it.valid(exercise(b.exercise).kind) } })
         return copy(
             active = if (editing) active else null,
@@ -209,6 +214,7 @@ data class Logbook(
         val all = plans + history + listOfNotNull(active)
         require(all.distinctBy { it.id }.size == all.size)
         all.forEach { w ->
+            w.zone() // Validate the optional zone before accepting imported history.
             require(w.started >= 0 && w.seconds >= 0 && w.blocks.distinctBy { it.key }.size == w.blocks.size)
             require(w.blocks.lastOrNull()?.linkNext != true)
             w.blocks.forEach { b ->
@@ -224,7 +230,7 @@ data class Logbook(
 }
 
 fun List<Workout>.streak(today: LocalDate): Int {
-    val weeks = map { it.started.day().monday() }.toSet()
+    val weeks = map { it.trainingDay().monday() }.toSet()
     var week = today.monday()
     if (week !in weeks) week = week.minusWeeks(1)
     var count = 0

@@ -77,9 +77,9 @@ fun Home(vm: Journal) {
 
 @Composable
 fun Week(vm: Journal) {
-    val today = LocalDate.now()
+    val today = currentTrainingDate()
     val monday = today.monday()
-    val dates = vm.data.history.map { it.started.day() }.filter { it in monday..today }
+    val dates = vm.data.history.map { it.trainingDay() }.filter { it in monday..today }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(FieldShape).clickable { vm.day(null) }.padding(vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically) {

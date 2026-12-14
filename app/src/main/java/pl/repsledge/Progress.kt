@@ -60,15 +60,20 @@ fun Trend(points: List<Pair<String, Double>>, unit: String) {
 @Composable
 fun Statistics(vm: Journal) {
     val book = vm.data
-    val today = LocalDate.now()
+    val today = currentTrainingDate()
     val filters = listOf("7 dni", "30 dni", "90 dni", "Całość")
     var range by rememberSaveable { mutableIntStateOf(1) }
     val start = listOf(7L,30L,90L).getOrNull(range)?.let { today.minusDays(it-1) }
-    val sessions = remember(book.history, start) { book.history.filter { start == null || it.started.day() >= start } }
+    val sessions = remember(book.history, start, today) {
+        book.history.filter {
+            val date = it.trainingDay()
+            date <= today && (start == null || date >= start)
+        }
+    }
     val sets = sessions.setCounts(book.settings.warmups)
     val monday = today.monday()
     val weeks = (7 downTo 0).map { monday.minusWeeks(it.toLong()) }
-    val frequency = book.history.groupingBy { it.started.day().monday() }.eachCount()
+    val frequency = book.history.map { it.trainingDay() }.filter { it <= today }.groupingBy { it.monday() }.eachCount()
     val goal = book.settings.goal
     val current = frequency[monday] ?: 0
     val lastWeek = book.history.during(monday.minusWeeks(1),today.minusDays(6))
@@ -84,7 +89,7 @@ fun Statistics(vm: Journal) {
     if (choose) Popup("Wybierz ćwiczenie", { choose = false }) {
         var query by remember { mutableStateOf("") }
         Input(query, "Szukaj w historii") { query = it }
-        ids.map { book.exercise(it) }.filter { query.searchKey() in it.name.searchKey() }.forEach { ex ->
+        ids.map { book.exercise(it) }.searchExercises(query).forEach { ex ->
             ExerciseRow(ex) { choice = ex.id; choose = false }
         }
     }
@@ -188,13 +193,13 @@ fun Statistics(vm: Journal) {
             item {
                 Panel {
                     StatRow("Treningi" to sessions.size.toString(),"Serie" to sets.values.sum().toString(),
-                        "Czas" to sessions.sumOf { it.seconds }.duration())
+                        "Czas" to sessions.sumOf { it.seconds.toLong() }.duration())
                     Rule()
                     Hint("Łączna objętość z obciążeniem")
                     Heading("${sessions.sumOf { book.volume(it) }.label()} kg")
                     if (sessions.any { book.volume(it) > 0 }) {
                         Heading("Objętość na trening", Modifier.padding(top = 14.dp), 19)
-                        Trend(sessions.asReversed().map { it.started.day().label("dd.MM") to book.volume(it) }, "kg")
+                        Trend(sessions.asReversed().map { it.trainingDay().label("dd.MM") to book.volume(it) }, "kg")
                     }
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = gap) {
                         val trained = byMuscle(sessions).keys

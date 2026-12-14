@@ -11,17 +11,23 @@ android {
 
     defaultConfig {
         applicationId = "pl.repsledge"
+        val preview = providers.gradleProperty("wrappedPreview").isPresent
+        if (preview) {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+        }
+        manifestPlaceholders["appLabel"] = if (preview) "Repsledge Preview" else "Repsledge"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "1.1.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin { jvmToolchain(17) }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {
